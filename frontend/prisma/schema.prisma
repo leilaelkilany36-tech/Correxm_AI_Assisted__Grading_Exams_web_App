@@ -1,0 +1,334 @@
+generator client {
+  provider = "prisma-client"
+  output   = "./generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+enum Role {
+  student
+  teacher
+  admin
+}
+
+model User {
+  id            String             @id
+  name          String
+  email         String
+  emailVerified Boolean            @default(false)
+  image         String?
+  role          Role               @default(student)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  taughtClasses Classroom[]        @relation("InstructorClasses")
+  enrollments   ClassroomStudent[]
+  submissions   Submission[]
+
+  @@unique([email])
+  @@map("user")
+}
+
+enum Major {
+  IL // ingenierie logicielle
+  SDBDIA // science des donnés big data ia
+  SITCN // Sécurité IT et Confiance Numérique
+  MGSI // Management et Gouvernance des Systèmes d’Information
+}
+
+model Classroom {
+  id           String  @id @default(uuid())
+  name         String
+  description  String?
+  major        Major? //e,g 
+  academicYear String  @map("academic_year")
+  instructorId String  @map("instructor_id")
+  instructor   User    @relation("InstructorClasses", fields: [instructorId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  students ClassroomStudent[]
+  exams    Exam[]
+}
+
+model ClassroomStudent {
+  id          String @id @default(uuid())
+  studentId   String @map("student_id")
+  classroomId String @map("classroom_id")
+
+  examNumber Int @map("exam_number")
+
+  student   User      @relation(fields: [studentId], references: [id])
+  classroom Classroom @relation(fields: [classroomId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([classroomId, studentId])
+  @@unique([classroomId, examNumber])
+  @@map("classroom_students")
+}
+
+// 3. EXAMS & CONTENT
+// Supports QCM, Written
+enum ExamType {
+  qcm
+  written
+}
+
+model Exam {
+  id          String    @id @default(uuid())
+  title       String
+  type        ExamType  @default(written)
+  classroomId String    @map("classroom_id")
+  classroom   Classroom @relation(fields: [classroomId], references: [id])
+
+  totalScore      Int     @default(20) @map("total_score") // Max score of the exam
+  pdfUrl          String  @map("pdf_url") // URL to the exam PDF file
+  examTranscript  String? @map("exam_transcript") @db.Text // Transcription of the exam (if the exam is handwritten) 
+  gradingCriteria String? @map("grading_criteria") @db.Text // Grading criteria of the exam, instructions provided by the instructor eg: system canadian pour qcm
+
+  sections    Section[]
+  questions   Question[]
+  submissions Submission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([classroomId])
+  @@map("exams")
+}
+
+enum GradingStatus {
+  PENDING_PROCESSING
+  NEEDS_MANUAL_REVIEW
+  GRADED
+  PUBLISHED
+}
+
+model Submission {
+  id        String @id @default(uuid())
+  examId    String @map("exam_id")
+  studentId String @map("student_id")
+
+  fileUrl              String  @map("file_url")
+  pageCount            Int     @map("page_count")
+  submissionTranscript String? @map("submission_transcript") @db.Text // Transcription of the submission
+
+  status     GradingStatus @default(PENDING_PROCESSING)
+  confidence Float? // AI Confidence Score (0.0 - 1.0)
+  totalScore Float?        @map("total_score") // Total score of the submission
+
+  student User @relation(fields: [studentId], references: [id])
+  exam    Exam @relation(fields: [examId], references: [id])
+
+  // Submission has its own structure (sections with questions)
+  sections SubmissionSection[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([studentId])
+  @@index([examId])
+  @@map("submissions")
+}
+
+// Submission Section - represents sections as they appear on student's sheet
+model SubmissionSection {
+  id           String @id @default(uuid())
+  submissionId String @map("submission_id")
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  title  String
+  type   SectionType
+  order  Int // Sequence order
+
+  questions SubmissionQuestion[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([submissionId])
+  @@map("submission_sections")
+}
+
+// Submission Question - represents questions AND answers from student's sheet
+model SubmissionQuestion {
+  id        String @id @default(uuid())
+  sectionId String @map("section_id")
+  section   SubmissionSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  parentQuestionId String?                @map("parent_question_id")
+  parentQuestion   SubmissionQuestion?    @relation("SubmissionQuestionHierarchy", fields: [parentQuestionId], references: [id], onDelete: Cascade)
+  subQuestions     SubmissionQuestion[]   @relation("SubmissionQuestionHierarchy")
+
+  questionNumber String       @map("question_number") // e.g., "1", "1.a"
+  order          Int          // Sequence order
+  questionText   String?      @map("question_text") @db.Text // Question text as on student sheet (may be abbreviated)
+  questionType   QuestionType @map("question_type")
+  options        Json?        // MCQ options if visible
+
+  // STUDENT'S ANSWER
+  studentAnswer String?  @map("student_answer") @db.Text // For MCQ: "A", For written: full text
+  isAnswered    Boolean  @default(false) @map("is_answered")
+
+  // GRADING RESULTS
+  score      Float?   @map("score") // Points earned
+  feedback   String?  @map("feedback") @db.Text // AI feedback
+  isCorrect  Boolean? @map("is_correct") // For MCQ/True-False
+  
+  // Optional: Reference to original exam question for comparison
+  examQuestionId String? @map("exam_question_id") // Nullable - for future linking if needed
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([sectionId])
+  @@index([parentQuestionId])
+  @@index([examQuestionId])
+  @@map("submission_questions")
+}
+
+// 4. SECTIONS (Optional grouping for exams)
+enum SectionType {
+  qcm
+  written
+  mixed
+}
+
+model Section {
+  id     String @id @default(uuid())
+  examId String @map("exam_id")
+  exam   Exam   @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  title  String // e.g., "QCM", "Exercice 1", "Part A"
+  type   SectionType // Section type enum
+  order  Int // Sequence order
+  points Float? // Total points for this section
+
+  questions Question[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([examId])
+  @@map("sections")
+}
+
+enum QuestionType {
+  mcq // Multiple choice
+  open // Open-ended written
+  algorithm // Algorithm/code
+  proof // Mathematical proof
+  calculation // Numerical calculation
+  truefalse // True/False
+  shortanswer // Short text answer
+}
+
+// 5. QUESTIONS & GRADING LOGIC
+model Question {
+  id     String @id @default(uuid())
+  examId String @map("exam_id")
+  exam   Exam   @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  sectionId String? @map("section_id")
+  section   Section? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+
+  // For nested questions (e.g., 1.a, 1.b under question 1)
+  parentQuestionId String?   @map("parent_question_id")
+  parentQuestion   Question? @relation("QuestionHierarchy", fields: [parentQuestionId], references: [id], onDelete: Cascade)
+  subQuestions     Question[] @relation("QuestionHierarchy")
+
+  questionNumber String @map("question_number") // e.g., "1", "1.a", "2.3"
+  order          Int // To keep questions in sequence
+  text           String  @db.Text // The question text (supports markdown/LaTeX)
+  questionType   QuestionType @default(open) @map("question_type")
+  points         Float  @default(1) // Points allocated to this question
+
+  // For MCQ questions - array of {id, text, isCorrect}
+  options Json? @map("options")
+  
+  // Optional: Expected answer/rubric for grading
+  expectedAnswer String? @db.Text @map("expected_answer")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([examId])
+  @@index([sectionId])
+  @@index([parentQuestionId])
+  @@map("questions")
+}
+
+
+model Jwks {
+  id         String    @id
+  publicKey  String
+  privateKey String
+  createdAt  DateTime
+  expiresAt  DateTime?
+
+  @@map("jwks")
+}
+
+/**
+ * - classrooms,
+ * - teached by a teacher, can have many students
+ * - each teacher can have many classrooms
+ * - each student can be enrolled in many classrooms
+ * - each classroom can have many exams
+ * - each exam can have many submissions
+ * - each submission is assigned to a student
+ */

@@ -1,0 +1,10 @@
+
+# Environment variables in subdirectories
+**/.env
+**/.env.local
+**/.env.development
+**/.env.test
+**/.env.production
+**/.env.*.local
+*.sql
+*.tsbuildinfo

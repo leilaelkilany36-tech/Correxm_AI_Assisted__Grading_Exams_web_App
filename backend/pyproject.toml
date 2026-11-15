@@ -1,0 +1,20 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "Intelligent Exam Correction System - Backend API"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "flask>=3.1.2",
+    "flask-sqlalchemy>=3.1.1",
+    "flask-cors>=5.0.0",
+    "celery>=5.3.0",
+    "redis>=4.5.0",
+    "setuptools>=70.0.0",
+    "psycopg2-binary>=2.9.9",
+    "python-dotenv>=1.0.1",
+    "requests>=2.31.0",
+    "mistralai>=1.10.0",
+    "pyjwt>=2.8.0",
+    "cryptography>=42.0.0",
+]
