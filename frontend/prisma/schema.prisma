@@ -317,6 +317,8 @@ model Jwks {
   id         String    @id
   publicKey  String
   privateKey String
+  alg        String?
+  crv        String?
   createdAt  DateTime
   expiresAt  DateTime?
 
