@@ -1,8 +1,9 @@
 import os
-from flask import Flask, send_from_directory
+from flask import Flask, send_from_directory, request, jsonify
 from flask_cors import CORS
 from app.config.database import db
 from app.routes import register_blueprints
+from app.utils.auth import get_current_user
 
 
 def create_app(config_name="development"):
@@ -42,5 +43,14 @@ def create_app(config_name="development"):
     
     # with app.app_context():
     #     db.create_all()
+    @app.before_request
+    def protect_api():
+        if not request.path.startswith("/api/"):
+            return None
+        if request.method == "OPTIONS":
+            return None
+        if not get_current_user():
+            return jsonify({"success": False, "error": "Authentication required"}), 401
+        return None
 
     return app
