@@ -181,9 +181,7 @@ def get_current_user() -> Optional[Dict[str, Any]]:
         User information from the JWT payload, or None if no valid token
     """
     auth_header = request.headers.get("Authorization")
-    print(
-        f"[AUTH DEBUG] Authorization header: {auth_header[:50] if auth_header else 'None'}..."
-    )
+   
 
     if not auth_header:
         print("[AUTH DEBUG] No Authorization header found")
@@ -197,7 +195,6 @@ def get_current_user() -> Optional[Dict[str, Any]]:
         return None
 
     token = parts[1]
-    print(f"[AUTH DEBUG] Extracted token (first 50 chars): {token[:50]}...")
 
     try:
         payload = verify_jwt_token(token)
