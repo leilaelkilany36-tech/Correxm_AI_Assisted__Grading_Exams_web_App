@@ -74,3 +74,39 @@ def paginate(query, page=1, per_page=20):
         "has_next": pagination.has_next,
         "has_prev": pagination.has_prev,
     }
+
+
+MAX_PDF_BYTES = 10 * 1024 * 1024  # 10 Mo
+
+
+def validate_pdf(file_storage, max_bytes=MAX_PDF_BYTES):
+    """Verifie qu'un fichier uploade est bien un PDF valide et de taille raisonnable.
+
+    Leve ValueError si le fichier est absent, trop gros, ou n'est pas un PDF.
+    """
+    if file_storage is None:
+        raise ValueError("Aucun fichier fourni")
+
+    filename = (file_storage.filename or "").lower()
+    if not filename.endswith(".pdf"):
+        raise ValueError("Le fichier doit etre un PDF (.pdf)")
+
+    stream = file_storage.stream
+
+    # Signature binaire : tout PDF commence par %PDF-
+    head = stream.read(5)
+    stream.seek(0)
+    if head != b"%PDF-":
+        raise ValueError("Le fichier n'est pas un PDF valide (signature manquante)")
+
+    # Taille reelle
+    stream.seek(0, 2)
+    size = stream.tell()
+    stream.seek(0)
+    if size > max_bytes:
+        raise ValueError(
+            f"Fichier trop volumineux ({size // (1024 * 1024)} Mo, maximum "
+            f"{max_bytes // (1024 * 1024)} Mo)"
+        )
+
+    return True
