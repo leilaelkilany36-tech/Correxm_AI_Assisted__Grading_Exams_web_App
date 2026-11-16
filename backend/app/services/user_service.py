@@ -4,6 +4,7 @@ from app.config.database import db
 from app.utils.password import hash_password
 import uuid
 from datetime import datetime
+import secrets
 
 
 class UserService:
@@ -84,20 +85,22 @@ class UserService:
             users_data: List of dictionaries containing name, email, password, and role
 
         Returns:
-            Dictionary with success and failed counts, and list of errors
+            Dictionary with success and failed counts, errors and created accounts
         """
-        results = {"success": 0, "failed": 0, "errors": []}
+        results = {"success": 0, "failed": 0, "errors": [], "created": []}
 
         for index, data in enumerate(users_data):
             try:
                 name = data.get("name")
                 email = data.get("email")
                 role = data.get("role", "student")
-                
-                # Default password if not provided: ENSIASD{CURRENT_YEAR}
-                current_year = datetime.now().year
-                default_password = f"ENSIASD{current_year}"
-                password = data.get("password") or default_password
+
+                # Mot de passe aleatoire si non fourni
+                password = data.get("password")
+                generated = False
+                if not password:
+                    password = secrets.token_urlsafe(9)
+                    generated = True
 
                 if not all([name, email]):
                     results["failed"] += 1
@@ -110,7 +113,9 @@ class UserService:
                 existing_user = User.query.filter_by(email=email).first()
                 if existing_user:
                     results["failed"] += 1
-                    results["errors"].append(f"Row {index + 1}: Email {email} already exists")
+                    results["errors"].append(
+                        f"Row {index + 1}: Email {email} already exists"
+                    )
                     continue
 
                 # Validate role
@@ -153,6 +158,11 @@ class UserService:
                 db.session.add(user)
                 db.session.add(account)
                 results["success"] += 1
+
+                if generated:
+                    results["created"].append(
+                        {"email": email, "temporaryPassword": password}
+                    )
 
             except Exception as e:
                 results["failed"] += 1
