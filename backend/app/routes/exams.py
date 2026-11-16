@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify
 from app.services.exam_service import ExamService
-
+from app.utils.helpers import validate_pdf
 exams_bp = Blueprint("exams", __name__, url_prefix="/api/exams")
 
 @exams_bp.route("/", methods=["POST"])
@@ -21,6 +21,11 @@ def create_exam():
             return jsonify({"success": False, "error": f"Missing required field: {field}"}), 400
             
     pdf_file = request.files.get("file")
+    if pdf_file:
+        try:
+            validate_pdf(pdf_file)
+        except ValueError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
             
     try:
         exam = ExamService.create_exam(

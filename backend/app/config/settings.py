@@ -11,6 +11,8 @@ class Config:
     SECRET_KEY = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production')
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ECHO = False
+    MAX_CONTENT_LENGTH = 10 * 1024 * 1024
+
     
     # Database URL - should be set in .env
     DATABASE_URL = os.getenv('DATABASE_URL')

@@ -13,7 +13,7 @@ def create_app(config_name="development"):
 
     # Get CORS origins from environment variable
     cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
-    
+
     CORS(
         app,
         resources={
@@ -23,26 +23,27 @@ def create_app(config_name="development"):
                 "allow_headers": ["Content-Type", "Authorization", "Accept"],
                 "expose_headers": ["Content-Type"],
                 "supports_credentials": True,
-                "max_age": 3600
+                "max_age": 3600,
             },
             r"/uploads/*": {
                 "origins": cors_origins,
                 "methods": ["GET", "OPTIONS"],
                 "allow_headers": ["Content-Type"],
-            }
+            },
         },
     )
 
     # Serve uploaded files
-    @app.route('/uploads/<path:filename>')
+    @app.route("/uploads/<path:filename>")
     def uploaded_file(filename):
-        return send_from_directory(os.path.join(os.getcwd(), 'uploads'), filename)
+        return send_from_directory(os.path.join(os.getcwd(), "uploads"), filename)
 
     db.init_app(app)
     register_blueprints(app)
-    
+
     # with app.app_context():
     #     db.create_all()
+
     @app.before_request
     def protect_api():
         if not request.path.startswith("/api/"):
@@ -52,5 +53,12 @@ def create_app(config_name="development"):
         if not get_current_user():
             return jsonify({"success": False, "error": "Authentication required"}), 401
         return None
+
+    @app.errorhandler(413)
+    def too_large(_err):
+        return (
+            jsonify({"success": False, "error": "Fichier trop volumineux (max 10 Mo)"}),
+            413,
+        )
 
     return app
