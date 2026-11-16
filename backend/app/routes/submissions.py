@@ -1,4 +1,5 @@
 from flask import Blueprint, request, jsonify
+from app.utils.auth import require_auth
 from app.services.submission_service import SubmissionService
 
 submissions_bp = Blueprint("submissions", __name__, url_prefix="/api/submissions")
@@ -32,17 +33,49 @@ def create_submission():
         return jsonify({"success": False, "error": str(e)}), 404
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
-
 @submissions_bp.route("/<submission_id>", methods=["GET"])
-def get_submission(submission_id):
-    """Get submission by ID with answers"""
-    submission = SubmissionService.get_submission_by_id(submission_id)
+@require_auth
+def get_submission(current_user, submission_id):
+    """Get submission by ID (owner student, owner teacher or admin)."""
+    from app.models.submission import Submission
+
+    submission = Submission.query.get(submission_id)
     if not submission:
         return jsonify({"success": False, "error": "Submission not found"}), 404
-    return jsonify({"success": True, "data": submission})
+
+    role = current_user.get("role")
+    is_student_owner = submission.student_id == current_user.get("id")
+    is_teacher_owner = (
+        role == "teacher"
+        and submission.exam is not None
+        and submission.exam.classroom is not None
+        and submission.exam.classroom.instructor_id == current_user.get("id")
+    )
+
+    if role != "admin" and not is_student_owner and not is_teacher_owner:
+        return jsonify({"success": False, "error": "Access denied"}), 403
+
+    submission_data = SubmissionService.get_submission_by_id(submission_id)
+    return jsonify({"success": True, "data": submission_data})
 
 @submissions_bp.route("/<submission_id>", methods=["DELETE"])
-def delete_submission(submission_id):
+@require_auth
+def delete_submission(current_user, submission_id):
+    from app.models.submission import Submission
+
+    submission = Submission.query.get(submission_id)
+    if not submission:
+        return jsonify({"success": False, "error": "Submission not found"}), 404
+
+    role = current_user.get("role")
+    is_teacher_owner = (
+        role == "teacher"
+        and submission.exam is not None
+        and submission.exam.classroom is not None
+        and submission.exam.classroom.instructor_id == current_user.get("id")
+    )
+    if role != "admin" and not is_teacher_owner:
+        return jsonify({"success": False, "error": "Access denied"}), 403
     """Delete a submission"""
     success = SubmissionService.delete_submission(submission_id)
     if not success:
