@@ -9,6 +9,7 @@ from app.models.classroom import ClassroomStudent
 from app.models.submission import Submission
 from app.models.exam import Exam
 from sqlalchemy import func
+import secrets
 
 
 class ClassroomService:
@@ -268,6 +269,8 @@ class ClassroomService:
 
         # 1. Get or create the student
         student = None
+        temporary_password = None
+
         if student_id:
             student = User.query.get(student_id)
             if not student:
@@ -276,11 +279,10 @@ class ClassroomService:
             # Check if user already exists by email
             student = User.query.filter_by(email=email).first()
             if not student:
-                # Create new student with default password
-                current_year = datetime.now().year
-                default_password = f"ENSIASD{current_year}"
+                # Mot de passe aléatoire, affiche une seule fois a l'enseignant
+                temporary_password = secrets.token_urlsafe(9)
                 student_data = UserService.create_user(
-                    name=name, email=email, password=default_password, role="student"
+                    name=name, email=email, password=temporary_password, role="student"
                 )
                 student = User.query.get(student_data["id"])
         else:
@@ -329,6 +331,9 @@ class ClassroomService:
                 "averageScore": 0,
             }
         )
+
+        if temporary_password:
+            student_dict["temporaryPassword"] = temporary_password
 
         return student_dict
 
