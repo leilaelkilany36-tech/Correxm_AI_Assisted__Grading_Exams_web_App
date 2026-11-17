@@ -25,13 +25,12 @@ class Config:
         if '?schema=' in DATABASE_URL:
             DATABASE_URL = DATABASE_URL.split('?schema=')[0]
     
-    SQLALCHEMY_DATABASE_URI = DATABASE_URL or 'postgresql://localhost/exam_correction'
+    SQLALCHEMY_DATABASE_URI = DATABASE_URL or 'postgresql://postgres:postgres@localhost:5432/gradeflow'
     
     # Celery configuration
     # Ensure explicit DB index (e.g. /0)
-    CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
-    CELERY_RESULT_BACKEND = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
-
+    CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0')
+    CELERY_RESULT_BACKEND = os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0')
 
 class DevelopmentConfig(Config):
     """Development configuration"""
