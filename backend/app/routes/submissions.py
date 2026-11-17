@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify
 from app.utils.auth import require_auth
 from app.services.submission_service import SubmissionService
 from app.utils.helpers import validate_pdf
+from app.utils.helpers import internal_error
 
 submissions_bp = Blueprint("submissions", __name__, url_prefix="/api/submissions")
 
@@ -43,7 +44,7 @@ def create_submission():
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 404
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @submissions_bp.route("/<submission_id>", methods=["GET"])

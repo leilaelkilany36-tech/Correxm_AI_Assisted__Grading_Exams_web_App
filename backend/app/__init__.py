@@ -11,6 +11,15 @@ def create_app(config_name="development"):
     app = Flask(__name__)
     app.config.from_object(f"app.config.settings.{config_name.capitalize()}Config")
 
+    # S9 : refuser de demarrer avec le secret par defaut hors developpement
+    if (
+        os.getenv("FLASK_ENV", "development") != "development"
+        and app.config.get("SECRET_KEY") == "dev-secret-key-change-in-production"
+    ):
+        raise RuntimeError(
+            "SECRET_KEY par defaut detectee : demarrage refuse hors developpement"
+        )
+
     # Get CORS origins from environment variable
     cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
 
@@ -44,6 +53,7 @@ def create_app(config_name="development"):
     # with app.app_context():
     #     db.create_all()
 
+    # S2 : authentification obligatoire sur toutes les routes /api/*
     @app.before_request
     def protect_api():
         if not request.path.startswith("/api/"):
@@ -54,6 +64,7 @@ def create_app(config_name="development"):
             return jsonify({"success": False, "error": "Authentication required"}), 401
         return None
 
+    # S6 : requete trop volumineuse
     @app.errorhandler(413)
     def too_large(_err):
         return (
