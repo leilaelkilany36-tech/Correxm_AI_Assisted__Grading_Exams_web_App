@@ -82,5 +82,7 @@ def update_question(exam_id, question_id):
         if not question:
             return jsonify({"success": False, "error": "Question not found"}), 404
         return jsonify({"success": True, "data": question}), 200
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
