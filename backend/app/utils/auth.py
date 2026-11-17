@@ -12,11 +12,14 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 import base64
 from typing import Dict, Optional, Any
+import time
 
 BETTER_AUTH_URL = os.getenv("BETTER_AUTH_URL", "http://localhost:3000")
 JWKS_URL = f"{BETTER_AUTH_URL}/api/auth/jwks"
 
 _jwks_cache: Optional[Dict[str, Any]] = None
+_jwks_cached_at: float = 0.0
+JWKS_TTL_SECONDS = 300  # 5 minutes
 
 
 def get_jwks() -> Dict[str, Any]:
@@ -24,9 +27,9 @@ def get_jwks() -> Dict[str, Any]:
     Fetch JWKS (JSON Web Key Set) from Better Auth
     Caches the result as JWKS doesn't change frequently
     """
-    global _jwks_cache
+    global _jwks_cache, _jwks_cached_at
 
-    if _jwks_cache is not None:
+    if _jwks_cache is not None and (time.time() - _jwks_cached_at) < JWKS_TTL_SECONDS:
         return _jwks_cache
 
     try:
@@ -34,6 +37,7 @@ def get_jwks() -> Dict[str, Any]:
         response = requests.get(JWKS_URL, timeout=5)
         response.raise_for_status()
         _jwks_cache = response.json()
+        _jwks_cached_at = time.time()
         print(
             f"[AUTH DEBUG] JWKS fetched successfully. Keys: {len(_jwks_cache.get('keys', []))}"
         )

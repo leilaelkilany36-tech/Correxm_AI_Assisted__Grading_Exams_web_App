@@ -3,6 +3,7 @@ from app.utils.auth import require_auth
 from app.services.submission_service import SubmissionService
 from app.utils.helpers import validate_pdf
 from app.utils.helpers import internal_error
+from flask import Blueprint, request, jsonify, g
 
 submissions_bp = Blueprint("submissions", __name__, url_prefix="/api/submissions")
 
@@ -23,6 +24,19 @@ def create_submission():
                 jsonify({"success": False, "error": f"Missing required field: {field}"}),
                 400,
             )
+        # S10 : un etudiant ne peut deposer que pour lui-meme
+    current = getattr(g, "current_user", None)
+    if current and current.get("role") == "student":
+        if current.get("id") != data.get("student_id"):
+            return (
+                jsonify(
+                    {
+                        "success": False,
+                        "error": "Un etudiant ne peut deposer une copie que pour lui-meme",
+                    }
+                ),
+                403,
+            )    
 
     pdf_file = request.files.get("file")
     if not pdf_file:
