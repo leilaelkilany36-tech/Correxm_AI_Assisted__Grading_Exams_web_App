@@ -1,6 +1,6 @@
 from functools import wraps
 from flask import request, jsonify
-
+from flask import jsonify, current_app
 
 def validate_json(*required_fields):
     """
@@ -110,3 +110,11 @@ def validate_pdf(file_storage, max_bytes=MAX_PDF_BYTES):
         )
 
     return True
+
+def internal_error(exc):
+    """Journalise l'erreur reelle et renvoie un message generique au client."""
+    current_app.logger.exception("Erreur interne : %s", exc)
+    return jsonify({"success": False, "error": "Erreur interne du serveur"}), 500
+
+
+

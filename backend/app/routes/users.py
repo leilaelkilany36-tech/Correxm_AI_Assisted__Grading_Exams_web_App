@@ -1,6 +1,7 @@
 from flask import Blueprint, jsonify, request
 from app.services.user_service import UserService
 from app.utils.auth import require_role, require_auth
+from app.utils.helpers import internal_error
 
 users_bp = Blueprint("users", __name__, url_prefix="/api/users")
 
@@ -130,7 +131,7 @@ def bulk_import_users(current_user):
         print(f"Error in bulk import: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @users_bp.route("/teachers", methods=["GET"])

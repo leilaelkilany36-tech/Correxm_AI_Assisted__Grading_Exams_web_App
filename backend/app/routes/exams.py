@@ -1,6 +1,8 @@
 from flask import Blueprint, request, jsonify
 from app.services.exam_service import ExamService
 from app.utils.helpers import validate_pdf
+from app.utils.helpers import internal_error
+
 exams_bp = Blueprint("exams", __name__, url_prefix="/api/exams")
 
 @exams_bp.route("/", methods=["POST"])
@@ -40,7 +42,7 @@ def create_exam():
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 404
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 @exams_bp.route("/<exam_id>", methods=["GET"])
 def get_exam(exam_id):
