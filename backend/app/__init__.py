@@ -4,6 +4,7 @@ from flask_cors import CORS
 from app.config.database import db
 from app.routes import register_blueprints
 from app.utils.auth import get_current_user
+from flask import Flask, send_from_directory, request, jsonify, g
 
 
 def create_app(config_name="development"):
@@ -60,8 +61,10 @@ def create_app(config_name="development"):
             return None
         if request.method == "OPTIONS":
             return None
-        if not get_current_user():
+        user = get_current_user()
+        if not user:
             return jsonify({"success": False, "error": "Authentication required"}), 401
+        g.current_user = user
         return None
 
     # S6 : requete trop volumineuse
