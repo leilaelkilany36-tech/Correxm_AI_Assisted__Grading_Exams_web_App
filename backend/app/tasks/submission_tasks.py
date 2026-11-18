@@ -13,6 +13,7 @@ from app.pipeline.ocr import (
 from app.models.submission_section import SubmissionSection
 from app.models.submission_question import SubmissionQuestion
 from app.pipeline.answer_key import missing_answer_key
+from app.pipeline.question_matching import QuestionMatcher
 from mistralai import Mistral
 
 logger = logging.getLogger(__name__)
@@ -365,7 +366,6 @@ def process_submission_ocr(self, submission_id):
         
         # Fetch exam questions for grading comparison
         from app.models.question import Question
-        from app.models.section import Section as ExamSection
         
         all_exam_questions = Question.query.filter_by(exam_id=exam.id).all()
         missing_keys = missing_answer_key(all_exam_questions)
@@ -383,13 +383,17 @@ def process_submission_ocr(self, submission_id):
             db.session.commit()
             return
 
-        exam_sections = ExamSection.query.filter_by(exam_id=exam.id).all()
-        exam_questions_map = {}
-        for exam_section in exam_sections:
-            for exam_q in Question.query.filter_by(section_id=exam_section.id, parent_question_id=None).all():
-                exam_questions_map[exam_q.question_number] = exam_q
+        top_level_exam_questions = [
+            exam_question
+            for exam_question in all_exam_questions
+            if exam_question.parent_question_id is None
+        ]
+        question_matcher = QuestionMatcher(top_level_exam_questions)
         
-        logger.info(f"Loaded {len(exam_questions_map)} exam questions for grading reference")
+        logger.info(
+            "Loaded %s exam questions for grading reference",
+            len(top_level_exam_questions),
+        )
         
         total_score = 0.0
         questions_processed = 0
@@ -407,7 +411,7 @@ def process_submission_ocr(self, submission_id):
             logger.info(f"Created section: '{section.title}' ({section.type})")
             
             for question_idx, question_data in enumerate(section_data.get('questions', [])):
-                question_number = question_data.get('questionNumber', str(question_idx + 1))
+                question_number = question_data.get('questionNumber') or ""
                 student_answer = question_data.get('studentAnswer')
                 is_answered = question_data.get('isAnswered', False)
                 
@@ -424,10 +428,18 @@ def process_submission_ocr(self, submission_id):
                 )
                 
                 # Find matching exam question
-                exam_question = exam_questions_map.get(question_number)
+                exam_question = question_matcher.match(
+                    question_number,
+                    question_data.get('questionText'),
+                )
                 if exam_question:
                     question.exam_question_id = exam_question.id
                     logger.info(f"  Matched question {question_number} to exam question")
+                    subquestion_matcher = QuestionMatcher(
+                        exam_question.sub_questions
+                    )
+                else:
+                    subquestion_matcher = QuestionMatcher([])
                 
                 # AI-powered grading
                 if not is_answered:
@@ -475,11 +487,14 @@ def process_submission_ocr(self, submission_id):
                 
                 # Process sub-questions
                 for sub_idx, sub_question_data in enumerate(question_data.get('subQuestions', [])):
+                    sub_question_number = (
+                        sub_question_data.get('questionNumber') or ""
+                    )
                     sub_question = SubmissionQuestion(
                         id=str(uuid.uuid4()),
                         section_id=section.id,
                         parent_question_id=question.id,
-                        question_number=sub_question_data.get('questionNumber', f'{question.question_number}.{sub_idx + 1}'),
+                        question_number=sub_question_number,
                         order=sub_idx,
                         question_text=sub_question_data.get('questionText'),
                         question_type=sub_question_data.get('questionType', 'open'),
@@ -488,6 +503,17 @@ def process_submission_ocr(self, submission_id):
                         score=0.0 if not sub_question_data.get('isAnswered', False) else None,
                         feedback="No answer provided" if not sub_question_data.get('isAnswered', False) else "Sub-question grading not implemented"
                     )
+                    exam_sub_question = subquestion_matcher.match(
+                        sub_question_number,
+                        sub_question_data.get('questionText'),
+                        parent_question_number=(
+                            exam_question.question_number
+                            if exam_question
+                            else None
+                        ),
+                    )
+                    if exam_sub_question:
+                        sub_question.exam_question_id = exam_sub_question.id
                     db.session.add(sub_question)
                     questions_processed += 1
         
