@@ -45,7 +45,10 @@ services:
       REDIS_URL: redis://redis:6379/0
       SERVICE_URL_BACKEND: http://localhost:5000
       BETTER_AUTH_URL: http://localhost:3000
+      BETTER_AUTH_INTERNAL_URL: http://host.docker.internal:3000
       CORS_ORIGINS: http://localhost:3000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "5000:5000"
     volumes:
@@ -68,6 +71,9 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/gradeflow
       REDIS_URL: redis://redis:6379/0
       BETTER_AUTH_URL: http://localhost:3000
+      BETTER_AUTH_INTERNAL_URL: http://host.docker.internal:3000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - uploads:/app/uploads
     depends_on:
