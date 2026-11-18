@@ -15,7 +15,8 @@ from typing import Dict, Optional, Any
 import time
 
 BETTER_AUTH_URL = os.getenv("BETTER_AUTH_URL", "http://localhost:3000")
-JWKS_URL = f"{BETTER_AUTH_URL}/api/auth/jwks"
+BETTER_AUTH_INTERNAL_URL = os.getenv("BETTER_AUTH_INTERNAL_URL", BETTER_AUTH_URL)
+JWKS_URL = f"{BETTER_AUTH_INTERNAL_URL.rstrip('/')}/api/auth/jwks"
 
 _jwks_cache: Optional[Dict[str, Any]] = None
 _jwks_cached_at: float = 0.0
