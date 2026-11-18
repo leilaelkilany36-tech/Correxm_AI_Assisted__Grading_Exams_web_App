@@ -1,17 +1,19 @@
 import os
 import logging
-import json
-import uuid
-import requests
+import re
 from app.config.rq import celery
 from app.config.database import db
 from app.models.submission import Submission, GradingStatus
 from app.models.exam import Exam
+from app.pipeline.ocr import (
+    OcrConfigurationError,
+    read_document,
+    url_to_path,
+)
 from app.models.submission_section import SubmissionSection
 from app.models.submission_question import SubmissionQuestion
 from app.pipeline.answer_key import missing_answer_key
 from mistralai import Mistral
-import re
 
 logger = logging.getLogger(__name__)
 
@@ -238,8 +240,7 @@ SUBMISSION_STRUCTURE_SCHEMA = {
 @celery.task(bind=True)
 def process_submission_ocr(self, submission_id):
     """
-    Process a student submission PDF using Mistral OCR and structured outputs.
-    Extracts student answers, grades them using AI, and stores results.
+    Lit le PDF de la copie sur le disque et enregistre le texte dans submission_transcript.
     """
     submission = Submission.query.get(submission_id)
     if not submission:
@@ -257,6 +258,12 @@ def process_submission_ocr(self, submission_id):
         return
     
     try:
+        pdf_path = url_to_path(submission.file_url)
+        logger.info(f"Reading submission {submission_id} from {pdf_path}")
+        result = read_document(pdf_path)
+        submission.submission_transcript = result.text
+        submission.page_count = result.page_count
+        submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
         api_key = os.getenv("MISTRAL_API_KEY")
         if not api_key:
             logger.error("MISTRAL_API_KEY not set")
@@ -497,18 +504,24 @@ def process_submission_ocr(self, submission_id):
             submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
         
         db.session.commit()
-        logger.info(f"✅ Successfully processed submission {submission_id}:")
-        logger.info(f"   - Total score: {total_score} points")
-        logger.info(f"   - Questions extracted: {questions_processed}")
-        logger.info(f"   - Questions auto-graded: {questions_graded}")
-        logger.info(f"   - Confidence: {submission.confidence:.1%}")
-        logger.info(f"   - Status: {submission.status.value}")
-        
+        logger.info(
+            "Saved submission transcript %s: %s pages, %s characters",
+            submission_id,
+            result.page_count,
+            len(result.text),
+        )
+    except OcrConfigurationError:
+        logger.exception("OCR provider is not configured for submission %s", submission_id)
+        db.session.rollback()
+        submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+        db.session.add(submission)
+        db.session.commit()
+        raise
     except Exception as e:
         logger.error(f"Error processing submission {submission_id}")
         logger.error(str(e).encode('utf-8', errors='replace').decode('utf-8'))
-        submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
         db.session.rollback()
+        submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
         db.session.add(submission)
         db.session.commit()
         raise self.retry(exc=e, countdown=60, max_retries=3)
