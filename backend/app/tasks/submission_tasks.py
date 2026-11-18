@@ -1,6 +1,9 @@
 import os
 import logging
+import json
 import re
+import uuid
+import requests
 from app.config.rq import celery
 from app.config.database import db
 from app.models.submission import Submission, GradingStatus
@@ -13,6 +16,8 @@ from app.pipeline.ocr import (
 from app.models.submission_section import SubmissionSection
 from app.models.submission_question import SubmissionQuestion
 from app.pipeline.answer_key import missing_answer_key
+from app.pipeline.question_matching import QuestionMatcher
+from app.pipeline.subquestion_grading import aggregate_subquestion_scores
 from app.pipeline.question_matching import QuestionMatcher
 from mistralai import Mistral
 
@@ -136,6 +141,39 @@ Feedback: [Your detailed feedback here]
     except Exception as e:
         logger.error(f"Error during AI grading: {e}")
         return None, f"AI grading failed: {str(e)}"
+
+
+def _grade_submission_question(submission_question, exam_question):
+    """Grade one leaf question; aggregate parents with subquestions separately."""
+    if not submission_question.is_answered:
+        return 0.0, "No answer provided", False, False
+
+    if exam_question is None:
+        return None, "Unable to grade - no matching exam question found", None, False
+
+    question_type = getattr(
+        exam_question.question_type,
+        "value",
+        exam_question.question_type,
+    )
+    if question_type == "mcq":
+        score, feedback, is_correct = grade_mcq_question(
+            submission_question.student_answer,
+            exam_question.options,
+            exam_question.points,
+        )
+    else:
+        score, feedback = grade_written_answer_with_ai(
+            question_text=exam_question.text,
+            student_answer=submission_question.student_answer,
+            max_points=exam_question.points,
+            expected_answer=exam_question.expected_answer,
+        )
+        is_correct = (
+            score >= exam_question.points * 0.5 if score is not None else None
+        )
+    return score, feedback, is_correct, score is not None
+
 
 # JSON Schema for structured submission parsing (complete document with questions AND answers)
 SUBMISSION_STRUCTURE_SCHEMA = {
@@ -441,55 +479,40 @@ def process_submission_ocr(self, submission_id):
                 else:
                     subquestion_matcher = QuestionMatcher([])
                 
-                # AI-powered grading
-                if not is_answered:
-                    question.score = 0.0
-                    question.feedback = "No answer provided"
-                    question.is_correct = False
-                elif question.question_type == 'mcq' and exam_question:
-                    # Grade MCQ by comparing with correct answer
-                    score, feedback, is_correct = grade_mcq_question(
-                        student_answer,
-                        exam_question.options,
-                        exam_question.points
+                exam_sub_questions = (
+                    list(exam_question.sub_questions) if exam_question else []
+                )
+                student_sub_questions = question_data.get('subQuestions') or []
+                has_sub_questions = bool(exam_sub_questions)
+
+                if has_sub_questions:
+                    question.score = None
+                    question.feedback = "Score is calculated from sub-questions"
+                    question.is_correct = None
+                else:
+                    score, feedback, is_correct, graded = _grade_submission_question(
+                        question, exam_question
                     )
                     question.score = score
                     question.feedback = feedback
                     question.is_correct = is_correct
-                    if score is not None:
+                    questions_processed += 1
+                    if graded:
                         questions_graded += 1
-                        logger.info(f"    MCQ graded: {score}/{exam_question.points} pts")
-                elif is_answered and exam_question:
-                    # Grade written answer using AI
-                    score, feedback = grade_written_answer_with_ai(
-                        question_text=exam_question.text,
-                        student_answer=student_answer,
-                        max_points=exam_question.points,
-                        expected_answer=exam_question.expected_answer
-                    )
-                    question.score = score
-                    question.feedback = feedback
-                    question.is_correct = (score >= exam_question.points * 0.5) if score is not None else None
                     if score is not None:
-                        questions_graded += 1
-                        logger.info(f"    Written answer graded: {score}/{exam_question.points} pts")
-                else:
-                    # No exam question to compare with
-                    question.score = None
-                    question.feedback = "Unable to grade - no matching exam question found"
-                    question.is_correct = None
-                
-                if question.score is not None:
-                    total_score += question.score
-                
-                questions_processed += 1
+                        total_score += score
+
                 db.session.add(question)
-                
-                # Process sub-questions
-                for sub_idx, sub_question_data in enumerate(question_data.get('subQuestions', [])):
+
+                matched_sub_question_ids = set()
+                sub_question_scores = []
+                for sub_idx, sub_question_data in enumerate(student_sub_questions):
+                    sub_question_number = sub_question_data.get('questionNumber') or ""
+
                     sub_question_number = (
                         sub_question_data.get('questionNumber') or ""
                     )
+
                     sub_question = SubmissionQuestion(
                         id=str(uuid.uuid4()),
                         section_id=section.id,
@@ -498,11 +521,11 @@ def process_submission_ocr(self, submission_id):
                         order=sub_idx,
                         question_text=sub_question_data.get('questionText'),
                         question_type=sub_question_data.get('questionType', 'open'),
+                        options=sub_question_data.get('options'),
                         student_answer=sub_question_data.get('studentAnswer'),
                         is_answered=sub_question_data.get('isAnswered', False),
-                        score=0.0 if not sub_question_data.get('isAnswered', False) else None,
-                        feedback="No answer provided" if not sub_question_data.get('isAnswered', False) else "Sub-question grading not implemented"
                     )
+                    db.session.add(sub_question)
                     exam_sub_question = subquestion_matcher.match(
                         sub_question_number,
                         sub_question_data.get('questionText'),
@@ -512,17 +535,82 @@ def process_submission_ocr(self, submission_id):
                             else None
                         ),
                     )
+                    if (
+                        exam_sub_question
+                        and exam_sub_question.id in matched_sub_question_ids
+                    ):
+                        exam_sub_question = None
+                    if exam_sub_question:
+                        matched_sub_question_ids.add(exam_sub_question.id)
+                        sub_question.exam_question_id = exam_sub_question.id
+
+                    score, feedback, is_correct, graded = _grade_submission_question(
+                        sub_question, exam_sub_question
+                    )
+                    sub_question.score = score
+                    sub_question.feedback = feedback
+                    sub_question.is_correct = is_correct
+
+                    questions_processed += 1
+                    if graded:
+                        questions_graded += 1
+                    if score is not None:
+                        total_score += score
+                    sub_question_scores.append(score)
+
                     if exam_sub_question:
                         sub_question.exam_question_id = exam_sub_question.id
                     db.session.add(sub_question)
+
+                missing_order = len(student_sub_questions)
+                for exam_sub_question in exam_sub_questions:
+                    if exam_sub_question.id in matched_sub_question_ids:
+                        continue
+
+                    missing_sub_question = SubmissionQuestion(
+                        id=str(uuid.uuid4()),
+                        section_id=section.id,
+                        parent_question_id=question.id,
+                        question_number=exam_sub_question.question_number,
+                        order=missing_order,
+                        question_text=exam_sub_question.text,
+                        question_type=getattr(
+                            exam_sub_question.question_type,
+                            "value",
+                            exam_sub_question.question_type,
+                        ),
+                        options=exam_sub_question.options,
+                        student_answer=None,
+                        is_answered=False,
+                        score=None,
+                        feedback="Sub-question not detected; manual review required",
+                        exam_question_id=exam_sub_question.id,
+                    )
+                    db.session.add(missing_sub_question)
                     questions_processed += 1
+                    sub_question_scores.append(None)
+                    missing_order += 1
+
+                if has_sub_questions:
+                    all_exam_sub_questions_matched = (
+                        matched_sub_question_ids
+                        == {sub_question.id for sub_question in exam_sub_questions}
+                    )
+                    question.score = (
+                        aggregate_subquestion_scores(
+                            sub_question_scores,
+                            expected_count=len(exam_sub_questions),
+                        )
+                        if all_exam_sub_questions_matched
+                        else None
+                    )
         
         # Update submission with total score and status
         submission.total_score = total_score
         submission.confidence = questions_graded / questions_processed if questions_processed > 0 else 0.0
         
         # Determine status based on how many were auto-graded
-        if questions_graded == questions_processed:
+        if questions_processed > 0 and questions_graded == questions_processed:
             submission.status = GradingStatus.GRADED
         elif questions_graded > 0:
             submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
