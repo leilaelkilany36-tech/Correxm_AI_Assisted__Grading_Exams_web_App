@@ -23,6 +23,24 @@ from app.pipeline.question_matching import QuestionMatcher
 from mistralai import Mistral
 
 logger = logging.getLogger(__name__)
+MAX_PROCESSING_RETRIES = 3
+
+
+class PermanentSubmissionProcessingError(RuntimeError):
+    """Raised when a submission cannot be processed without configuration changes."""
+
+
+def _mark_submission_failed(submission_id):
+    db.session.rollback()
+    submission = Submission.query.get(submission_id)
+    if submission is None:
+        logger.error(
+            "Cannot mark missing submission %s as failed",
+            submission_id,
+        )
+        return
+    submission.status = GradingStatus.FAILED
+    db.session.commit()
 
 
 def grade_mcq_question(student_answer, exam_options, max_points):
@@ -283,32 +301,51 @@ def process_submission_ocr(self, submission_id):
     """
     Lit le PDF de la copie sur le disque et enregistre le texte dans submission_transcript.
     """
+    db.session.rollback()
     submission = Submission.query.get(submission_id)
     if not submission:
         logger.error(f"Submission {submission_id} not found")
         return
-    
-    if not submission.file_url:
-        logger.error(f"Submission {submission_id} has no file URL")
+
+    if submission.status in (GradingStatus.GRADED, GradingStatus.PUBLISHED):
+        logger.info(
+            "Skipping already completed submission %s with status %s",
+            submission_id,
+            submission.status.value,
+        )
         return
-    
-    # Get the exam with structure
-    exam = Exam.query.get(submission.exam_id)
-    if not exam:
-        logger.error(f"Exam {submission.exam_id} not found")
-        return
-    
+
     try:
+        for section in list(submission.sections):
+            db.session.delete(section)
+        submission.submission_transcript = None
+        submission.confidence = None
+        submission.total_score = None
+        submission.status = GradingStatus.PROCESSING
+        db.session.commit()
+
+        if not submission.file_url:
+            raise PermanentSubmissionProcessingError(
+                f"Submission {submission_id} has no file URL"
+            )
+
+        exam = Exam.query.get(submission.exam_id)
+        if not exam:
+            raise PermanentSubmissionProcessingError(
+                f"Exam {submission.exam_id} not found for submission {submission_id}"
+            )
+
+        api_key = os.getenv("MISTRAL_API_KEY")
+        if not api_key:
+            raise PermanentSubmissionProcessingError(
+                "MISTRAL_API_KEY is not configured"
+            )
+
         pdf_path = url_to_path(submission.file_url)
         logger.info(f"Reading submission {submission_id} from {pdf_path}")
         result = read_document(pdf_path)
         submission.submission_transcript = result.text
         submission.page_count = result.page_count
-        submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
-        api_key = os.getenv("MISTRAL_API_KEY")
-        if not api_key:
-            logger.error("MISTRAL_API_KEY not set")
-            return
         
         logger.info(f"Starting OCR for submission {submission_id} using URL {submission.file_url}")
         
@@ -650,18 +687,25 @@ def process_submission_ocr(self, submission_id):
             result.page_count,
             len(result.text),
         )
-    except OcrConfigurationError:
-        logger.exception("OCR provider is not configured for submission %s", submission_id)
-        db.session.rollback()
-        submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
-        db.session.add(submission)
-        db.session.commit()
+    except (OcrConfigurationError, PermanentSubmissionProcessingError):
+        logger.exception(
+            "Permanent processing error for submission %s",
+            submission_id,
+        )
+        _mark_submission_failed(submission_id)
         raise
     except Exception as e:
-        logger.error(f"Error processing submission {submission_id}")
-        logger.error(str(e).encode('utf-8', errors='replace').decode('utf-8'))
+        logger.exception("Error processing submission %s", submission_id)
         db.session.rollback()
-        submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
-        db.session.add(submission)
-        db.session.commit()
-        raise self.retry(exc=e, countdown=60, max_retries=3)
+        if self.request.retries >= MAX_PROCESSING_RETRIES:
+            logger.error(
+                "Processing retries exhausted for submission %s",
+                submission_id,
+            )
+            _mark_submission_failed(submission_id)
+            raise
+        raise self.retry(
+            exc=e,
+            countdown=60,
+            max_retries=MAX_PROCESSING_RETRIES,
+        )

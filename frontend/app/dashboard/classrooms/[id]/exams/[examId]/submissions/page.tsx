@@ -61,9 +61,10 @@ export default function ExamSubmissionsPage() {
     queryFn: () => api.exams.getSubmissions(examId),
     refetchInterval: (query) => {
       const submissions = query.state.data?.data || [];
-      // Poll every 3 seconds if any submission is being processed
+      // Poll while any submission is queued or actively processing.
       const hasProcessing = submissions.some(
-        (s: any) => s.status === "PENDING_PROCESSING"
+        (s: any) =>
+          s.status === "PENDING_PROCESSING" || s.status === "PROCESSING"
       );
       return hasProcessing ? 3000 : false;
     },
@@ -81,6 +82,7 @@ export default function ExamSubmissionsPage() {
           </Badge>
         );
       case "PENDING_PROCESSING":
+      case "PROCESSING":
         return (
           <Badge variant="secondary" className="gap-1">
             <Clock className="h-3 w-3" /> Processing
@@ -90,6 +92,12 @@ export default function ExamSubmissionsPage() {
         return (
           <Badge variant="warning" className="gap-1">
             <AlertCircle className="h-3 w-3" /> Review Needed
+          </Badge>
+        );
+      case "FAILED":
+        return (
+          <Badge variant="destructive" className="gap-1">
+            <AlertCircle className="h-3 w-3" /> Failed
           </Badge>
         );
       case "PUBLISHED":

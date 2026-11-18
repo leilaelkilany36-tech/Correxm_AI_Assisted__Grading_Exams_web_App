@@ -48,8 +48,11 @@ export default function SubmissionDetailPage() {
     queryFn: () => api.submissions.getById(submissionId),
     refetchInterval: (query) => {
       const submission = query.state.data?.data;
-      // Poll every 3 seconds if status is PENDING_PROCESSING
-      if (submission?.status === "PENDING_PROCESSING") {
+      // Poll while the task is queued or actively processing.
+      if (
+        submission?.status === "PENDING_PROCESSING" ||
+        submission?.status === "PROCESSING"
+      ) {
         return 3000;
       }
       // Otherwise don't poll
@@ -102,9 +105,12 @@ export default function SubmissionDetailPage() {
       case "GRADED":
         return <Badge variant="success">Graded</Badge>;
       case "PENDING_PROCESSING":
+      case "PROCESSING":
         return <Badge variant="secondary">Processing</Badge>;
       case "NEEDS_MANUAL_REVIEW":
         return <Badge variant="warning">Needs Review</Badge>;
+      case "FAILED":
+        return <Badge variant="destructive">Failed</Badge>;
       case "PUBLISHED":
         return <Badge variant="indigo">Published</Badge>;
       default:
