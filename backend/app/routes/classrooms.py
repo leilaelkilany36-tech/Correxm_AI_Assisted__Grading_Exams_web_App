@@ -7,22 +7,44 @@ classrooms_bp = Blueprint("classrooms", __name__, url_prefix="/api/classrooms")
 
 
 @classrooms_bp.route("/", methods=["GET"])
-def get_classrooms():
+@require_auth
+def get_classrooms(current_user):
     """
-    Get all classrooms
+    Get all classrooms (filtre selon le role)
     Query parameters:
-        - instructor_id: Filter by instructor
+        - instructor_id: Filter by instructor (ignore pour un enseignant)
         - major: Filter by major
         - academic_year: Filter by academic year
-        - limit: Optional limit
-        - offset: Optional offset
+        - limit / offset
     """
     try:
+        role = current_user.get("role")
+        user_id = current_user.get("id")
+
+        # Un etudiant ne voit que les classes ou il est inscrit
+        if role == "student":
+            from app.models.classroom import Classroom, ClassroomStudent
+
+            enrollments = ClassroomStudent.query.filter_by(student_id=user_id).all()
+            classrooms = []
+            for enrollment in enrollments:
+                classroom = Classroom.query.get(enrollment.classroom_id)
+                if classroom:
+                    classrooms.append(classroom.to_dict(include_relations=True))
+            return (
+                jsonify({"success": True, "data": classrooms, "count": len(classrooms)}),
+                200,
+            )
+
         instructor_id = request.args.get("instructor_id")
         major = request.args.get("major")
         academic_year = request.args.get("academic_year")
         limit = request.args.get("limit", 100, type=int)
         offset = request.args.get("offset", 0, type=int)
+
+        # Un enseignant ne voit que ses classes (prioritaire sur le filtre)
+        if role == "teacher":
+            instructor_id = user_id
 
         classrooms = ClassroomService.get_classrooms(
             instructor_id=instructor_id,
@@ -42,18 +64,26 @@ def get_classrooms():
 
 
 @classrooms_bp.route("/<classroom_id>", methods=["GET"])
-def get_classroom(classroom_id):
-    """Get a specific classroom by ID"""
-    try:
-        classroom = ClassroomService.get_classroom_by_id(classroom_id)
+@require_auth
+def get_classroom(current_user, classroom_id):
+    """Get a specific classroom (admin, enseignant proprietaire, etudiant inscrit)."""
+    from app.models.classroom import Classroom, ClassroomStudent
 
-        if not classroom:
-            return jsonify({"success": False, "error": "Classroom not found"}), 404
+    classroom = Classroom.query.get(classroom_id)
+    if not classroom:
+        return jsonify({"success": False, "error": "Classroom not found"}), 404
 
-        return jsonify({"success": True, "data": classroom}), 200
+    role = current_user.get("role")
+    user_id = current_user.get("id")
 
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+    if role != "admin" and classroom.instructor_id != user_id:
+        enrolled = ClassroomStudent.query.filter_by(
+            classroom_id=classroom_id, student_id=user_id
+        ).first()
+        if not enrolled:
+            return jsonify({"success": False, "error": "Access denied"}), 403
+
+    return jsonify({"success": True, "data": classroom.to_dict(include_relations=True)}), 200
 
 
 @classrooms_bp.route("/<classroom_id>/students", methods=["GET"])
@@ -64,7 +94,7 @@ def get_classroom_students(current_user, classroom_id):
         students = ClassroomService.get_classroom_students(classroom_id)
         return jsonify({"success": True, "data": students}), 200
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @classrooms_bp.route("/<classroom_id>/exams", methods=["GET"])
@@ -75,7 +105,7 @@ def get_classroom_exams(current_user, classroom_id):
         exams = ClassroomService.get_classroom_exams(classroom_id)
         return jsonify({"success": True, "data": exams}), 200
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @classrooms_bp.route("/<classroom_id>/enroll", methods=["POST"])
@@ -85,9 +115,9 @@ def enroll_student(current_user, classroom_id):
     Enroll a student in a classroom
     Expected JSON body:
         - exam_number: integer (required)
-        - student_id: string (optional, for existing student)
-        - name: string (optional, for new student)
-        - email: string (optional, for new student)
+        - student_id: string (optional)
+        - name: string (optional)
+        - email: string (optional)
     """
     try:
         data = request.get_json()
@@ -121,7 +151,7 @@ def enroll_student(current_user, classroom_id):
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @classrooms_bp.route("/<classroom_id>/students/<student_id>", methods=["DELETE"])
@@ -131,17 +161,14 @@ def unenroll_student(current_user, classroom_id, student_id):
     try:
         success = ClassroomService.unenroll_student(classroom_id, student_id)
         if not success:
-            return (
-                jsonify({"success": False, "error": "Enrollment not found"}),
-                404,
-            )
+            return jsonify({"success": False, "error": "Enrollment not found"}), 404
 
         return (
             jsonify({"success": True, "message": "Student removed from classroom"}),
             200,
         )
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @classrooms_bp.route("/<classroom_id>/students/import", methods=["POST"])
@@ -163,47 +190,29 @@ def bulk_enroll_students(current_user, classroom_id):
         return jsonify({"success": True, "data": results}), 200
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
-        return jsonify({"success": False, "error": str(e)}), 400
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @classrooms_bp.route("/", methods=["POST"])
 @require_role("admin")
 def create_classroom(current_user):
     """
-    Create a new classroom (requires teacher or admin role)
+    Create a new classroom (admin uniquement)
     Expected JSON body:
-        - name: string (required)
-        - description: string (optional)
-        - major: string (optional)
-        - academic_year: string (required)
-        - instructor_id: string (required)
-
-    JWT Authentication: Bearer token required
-    Current user info available in current_user parameter
+        - name (required), academic_year (required), instructor_id (required)
+        - description, major (optional)
     """
     try:
         data = request.get_json()
 
         if not data.get("name"):
-            return (
-                jsonify({"success": False, "error": "Classroom name is required"}),
-                400,
-            )
+            return jsonify({"success": False, "error": "Classroom name is required"}), 400
 
         if not data.get("academic_year"):
-            return (
-                jsonify({"success": False, "error": "Academic year is required"}),
-                400,
-            )
+            return jsonify({"success": False, "error": "Academic year is required"}), 400
 
         if not data.get("instructor_id"):
-            return (
-                jsonify({"success": False, "error": "Instructor ID is required"}),
-                400,
-            )
+            return jsonify({"success": False, "error": "Instructor ID is required"}), 400
 
         classroom = ClassroomService.create_classroom(
             name=data["name"],
@@ -218,4 +227,4 @@ def create_classroom(current_user):
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
