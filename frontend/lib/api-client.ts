@@ -189,7 +189,13 @@ export interface Submission {
   fileUrl: string;
   pageCount: number;
   submissionTranscript?: string;
-  status: "PENDING_PROCESSING" | "NEEDS_MANUAL_REVIEW" | "GRADED" | "PUBLISHED";
+  status:
+    | "PENDING_PROCESSING"
+    | "PROCESSING"
+    | "NEEDS_MANUAL_REVIEW"
+    | "FAILED"
+    | "GRADED"
+    | "PUBLISHED";
   totalScore?: number;
   confidence?: number;
   sections?: SubmissionSection[];

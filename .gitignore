@@ -7,4 +7,5 @@
 **/.env.production
 **/.env.*.local
 *.sql
+!backend/migrations/*.sql
 *.tsbuildinfo

@@ -5,7 +5,9 @@ from app.config.database import db
 
 class GradingStatus(enum.Enum):
     PENDING_PROCESSING = "PENDING_PROCESSING"
+    PROCESSING = "PROCESSING"
     NEEDS_MANUAL_REVIEW = "NEEDS_MANUAL_REVIEW"
+    FAILED = "FAILED"
     GRADED = "GRADED"
     PUBLISHED = "PUBLISHED"
 
