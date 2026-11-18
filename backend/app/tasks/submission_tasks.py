@@ -17,6 +17,7 @@ from app.models.submission_section import SubmissionSection
 from app.models.submission_question import SubmissionQuestion
 from app.pipeline.answer_key import missing_answer_key
 from app.pipeline.question_matching import QuestionMatcher
+from app.pipeline.grading_scale import clamp_question_score, scale_score_to_total
 from app.pipeline.subquestion_grading import aggregate_subquestion_scores
 from app.pipeline.question_matching import QuestionMatcher
 from mistralai import Mistral
@@ -172,6 +173,7 @@ def _grade_submission_question(submission_question, exam_question):
         is_correct = (
             score >= exam_question.points * 0.5 if score is not None else None
         )
+    score = clamp_question_score(score, exam_question.points)
     return score, feedback, is_correct, score is not None
 
 
@@ -432,6 +434,21 @@ def process_submission_ocr(self, submission_id):
             "Loaded %s exam questions for grading reference",
             len(top_level_exam_questions),
         )
+
+        max_possible_points = sum(
+            float(question.points) for question in top_level_exam_questions
+        )
+        if max_possible_points <= 0 or exam.total_score < 0:
+            logger.error(
+                "Cannot grade submission %s: exam %s has an invalid point rubric",
+                submission_id,
+                exam.id,
+            )
+            submission.total_score = None
+            submission.confidence = None
+            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+            db.session.commit()
+            return
         
         total_score = 0.0
         questions_processed = 0
@@ -554,8 +571,6 @@ def process_submission_ocr(self, submission_id):
                     questions_processed += 1
                     if graded:
                         questions_graded += 1
-                    if score is not None:
-                        total_score += score
                     sub_question_scores.append(score)
 
                     if exam_sub_question:
@@ -597,16 +612,27 @@ def process_submission_ocr(self, submission_id):
                         == {sub_question.id for sub_question in exam_sub_questions}
                     )
                     question.score = (
-                        aggregate_subquestion_scores(
-                            sub_question_scores,
-                            expected_count=len(exam_sub_questions),
+                        clamp_question_score(
+                            aggregate_subquestion_scores(
+                                sub_question_scores,
+                                expected_count=len(exam_sub_questions),
+                            ),
+                            exam_question.points,
                         )
                         if all_exam_sub_questions_matched
                         else None
                     )
+                    total_score += clamp_question_score(
+                        sum(score for score in sub_question_scores if score is not None),
+                        exam_question.points,
+                    ) or 0.0
         
         # Update submission with total score and status
-        submission.total_score = total_score
+        submission.total_score = scale_score_to_total(
+            total_score,
+            max_possible_points,
+            exam.total_score,
+        )
         submission.confidence = questions_graded / questions_processed if questions_processed > 0 else 0.0
         
         # Determine status based on how many were auto-graded
