@@ -21,20 +21,18 @@ def index():
 
 @app.route('/health')
 def health():
-    """Detailed health check"""
+    """Minimal health check"""
     from app.config.database import db
-    
+
     try:
-        # Check database connection
         db.session.execute(db.text('SELECT 1'))
         db_status = 'connected'
-    except Exception as e:
-        db_status = f'error: {str(e)}'
-    
+    except Exception:
+        db_status = 'unavailable'
+
     return {
         'status': 'ok',
         'database': db_status,
-        'environment': os.getenv('FLASK_ENV', 'development')
     }
 
 
@@ -44,7 +42,7 @@ if __name__ == '__main__':
     debug = os.getenv('FLASK_ENV', 'development') == 'development'
     
     app.run(
-        host='0.0.0.0',
+        host='127.0.0.1',
         port=port,
-        debug=debug
+        debug=os.getenv('FLASK_DEBUG') == '1'
     )

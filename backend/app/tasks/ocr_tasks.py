@@ -58,7 +58,7 @@ EXAM_STRUCTURE_SCHEMA = {
                                 },
                                 "options": {
                                     "type": "array",
-                                    "description": "For MCQ questions: Extract all options AND determine which ones are correct. Use multiple methods: 1) Look for answer keys, checked boxes (☑,✓,✔), circles (●), asterisks (*), or bold/highlighted correct answers in the document. 2) If no visual indicators exist, ANALYZE the question content and options using your knowledge to determine the technically correct answer(s). For programming/technical questions, evaluate based on correctness of concepts, syntax, and logic. You MUST set isCorrect=true for at least one option per question.",
+                                    "description": "For MCQ questions: extract all options. Set isCorrect=true ONLY for options that the document explicitly marks as correct: an answer key, a checked box (☑ ✓ ✔), a filled circle (●), an asterisk (*), or bold/highlighted text. If the document gives no such marking, set isCorrect=false for EVERY option. NEVER deduce the correct answer from your own knowledge.",
                                     "items": {
                                         "type": "object",
                                         "properties": {
@@ -72,7 +72,7 @@ EXAM_STRUCTURE_SCHEMA = {
                                             },
                                             "isCorrect": {
                                                 "type": "boolean",
-                                                "description": "REQUIRED: Set to true if this is the correct answer. Determine by: (a) Visual markers in document (checkmarks, answer keys), OR (b) Analyzing the question and using your knowledge to identify the technically correct answer. For programming questions, verify syntax, logic, and concepts. Default to false only if genuinely uncertain after analysis."
+                                                "description": "Set to true ONLY if the document explicitly marks this option as correct (answer key, checkmark, filled circle). Otherwise false. Never guess.",
                                             }
                                         },
                                         "required": ["id", "text", "isCorrect"]

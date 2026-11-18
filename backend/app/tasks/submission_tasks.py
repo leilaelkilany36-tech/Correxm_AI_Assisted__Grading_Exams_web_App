@@ -10,6 +10,9 @@ from app.pipeline.ocr import (
     read_document,
     url_to_path,
 )
+from app.models.submission_section import SubmissionSection
+from app.models.submission_question import SubmissionQuestion
+from app.pipeline.answer_key import missing_answer_key
 from mistralai import Mistral
 
 logger = logging.getLogger(__name__)
@@ -31,7 +34,14 @@ def grade_mcq_question(student_answer, exam_options, max_points):
         return None, "No options available for grading", None
     
     # Find correct option(s)
-    correct_options = [opt for opt in exam_options if opt.get('isCorrect', False)]
+    correct_options = [
+        option
+        for option in exam_options
+        if isinstance(option, dict)
+        and option.get('isCorrect') is True
+        and isinstance(option.get('id'), str)
+        and option['id'].strip()
+    ]
     
     if not correct_options:
         return None, "No correct answer marked in exam", None
@@ -254,6 +264,245 @@ def process_submission_ocr(self, submission_id):
         submission.submission_transcript = result.text
         submission.page_count = result.page_count
         submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+        api_key = os.getenv("MISTRAL_API_KEY")
+        if not api_key:
+            logger.error("MISTRAL_API_KEY not set")
+            return
+        
+        logger.info(f"Starting OCR for submission {submission_id} using URL {submission.file_url}")
+        
+        # Make direct HTTP request to Mistral OCR API
+        ocr_url = "https://api.mistral.ai/v1/ocr"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}"
+        }
+        
+        payload = {
+            "model": "mistral-ocr-latest",
+            "document": {
+                "type": "document_url",
+                # "document_url": "https://s3.tebi.io/ensiasd-corrections/qcm%20%281%29-scan.pdf"
+                "document_url": submission.file_url
+            },
+            "document_annotation_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "submission_structure_schema",
+                    "schema": SUBMISSION_STRUCTURE_SCHEMA,
+                    "strict": False
+                }
+            },
+            "include_image_base64": True
+        }
+        
+        logger.info(f"Sending OCR request to Mistral API...")
+        response = requests.post(ocr_url, headers=headers, json=payload, timeout=120)
+        
+        if response.status_code != 200:
+            logger.error(f"OCR API error: {response.status_code} - {response.text}")
+            raise Exception(f"OCR API failed with status {response.status_code}")
+        
+        ocr_data = response.json()
+        logger.info(f"OCR Response received for submission {submission_id}")
+        
+        # Extract markdown content for transcript
+        markdown_content = ""
+        if "pages" in ocr_data:
+            logger.info(f"Processing {len(ocr_data['pages'])} pages")
+            for page_idx, page in enumerate(ocr_data["pages"]):
+                page_markdown = page.get("markdown", "")
+                
+                # Replace image placeholders with base64
+                images = page.get("images", [])
+                if images:
+                    for img in images:
+                        img_name = img.get("name", "")
+                        img_base64 = img.get("image_base64", "")
+                        
+                        if img_name and img_base64:
+                            placeholder = f"![{img_name}]({img_name})"
+                            img_format = "png"
+                            if img_name.lower().endswith(('.jpg', '.jpeg')):
+                                img_format = "jpeg"
+                            elif img_name.lower().endswith('.png'):
+                                img_format = "png"
+                            
+                            base64_image = f"![{img_name}](data:image/{img_format};base64,{img_base64})"
+                            page_markdown = page_markdown.replace(placeholder, base64_image)
+                
+                markdown_content += f"--- Page {page_idx + 1} ---\n\n{page_markdown}\n\n"
+            
+            # Update page count
+            submission.page_count = len(ocr_data["pages"])
+        
+        # Save transcript
+        submission.submission_transcript = markdown_content.strip()
+        
+        # Extract structured data
+        structured_data = ocr_data.get("document_annotation")
+        
+        if not structured_data:
+            logger.warning(f"No structured data extracted for submission {submission_id}")
+            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+            db.session.commit()
+            return
+        
+        # Parse if it's a string
+        if isinstance(structured_data, str):
+            logger.info(f"Parsing structured data from JSON string")
+            structured_data = json.loads(structured_data)
+        
+        logger.info(f"Structured data type: {type(structured_data)}")
+        logger.info(f"Structured data keys: {list(structured_data.keys()) if isinstance(structured_data, dict) else 'Not a dict'}")
+        
+        if isinstance(structured_data, dict) and 'sections' in structured_data:
+            logger.info(f"Found {len(structured_data['sections'])} sections in structured data")
+            for idx, sec in enumerate(structured_data['sections']):
+                logger.info(f"  Section {idx + 1}: '{sec.get('title', 'NO TITLE')}' with {len(sec.get('questions', []))} questions")
+        
+        logger.info(f"Processing submission structure and answers for submission {submission_id}")
+        
+        # Fetch exam questions for grading comparison
+        from app.models.question import Question
+        from app.models.section import Section as ExamSection
+        
+        all_exam_questions = Question.query.filter_by(exam_id=exam.id).all()
+        missing_keys = missing_answer_key(all_exam_questions)
+        if missing_keys:
+            logger.warning(
+                "Skipping grading for submission %s: exam %s has QCM questions "
+                "without a confirmed answer key: %s",
+                submission_id,
+                exam.id,
+                ", ".join(str(number) for number in missing_keys),
+            )
+            submission.total_score = None
+            submission.confidence = None
+            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+            db.session.commit()
+            return
+
+        exam_sections = ExamSection.query.filter_by(exam_id=exam.id).all()
+        exam_questions_map = {}
+        for exam_section in exam_sections:
+            for exam_q in Question.query.filter_by(section_id=exam_section.id, parent_question_id=None).all():
+                exam_questions_map[exam_q.question_number] = exam_q
+        
+        logger.info(f"Loaded {len(exam_questions_map)} exam questions for grading reference")
+        
+        total_score = 0.0
+        questions_processed = 0
+        questions_graded = 0
+        
+        for section_idx, section_data in enumerate(structured_data.get('sections', [])):
+            section = SubmissionSection(
+                id=str(uuid.uuid4()),
+                submission_id=submission.id,
+                title=section_data.get('title', f'Section {section_idx + 1}'),
+                type=section_data.get('type', 'written'),
+                order=section_idx
+            )
+            db.session.add(section)
+            logger.info(f"Created section: '{section.title}' ({section.type})")
+            
+            for question_idx, question_data in enumerate(section_data.get('questions', [])):
+                question_number = question_data.get('questionNumber', str(question_idx + 1))
+                student_answer = question_data.get('studentAnswer')
+                is_answered = question_data.get('isAnswered', False)
+                
+                question = SubmissionQuestion(
+                    id=str(uuid.uuid4()),
+                    section_id=section.id,
+                    question_number=question_number,
+                    order=question_idx,
+                    question_text=question_data.get('questionText'),
+                    question_type=question_data.get('questionType', 'open'),
+                    options=question_data.get('options'),
+                    student_answer=student_answer,
+                    is_answered=is_answered
+                )
+                
+                # Find matching exam question
+                exam_question = exam_questions_map.get(question_number)
+                if exam_question:
+                    question.exam_question_id = exam_question.id
+                    logger.info(f"  Matched question {question_number} to exam question")
+                
+                # AI-powered grading
+                if not is_answered:
+                    question.score = 0.0
+                    question.feedback = "No answer provided"
+                    question.is_correct = False
+                elif question.question_type == 'mcq' and exam_question:
+                    # Grade MCQ by comparing with correct answer
+                    score, feedback, is_correct = grade_mcq_question(
+                        student_answer,
+                        exam_question.options,
+                        exam_question.points
+                    )
+                    question.score = score
+                    question.feedback = feedback
+                    question.is_correct = is_correct
+                    if score is not None:
+                        questions_graded += 1
+                        logger.info(f"    MCQ graded: {score}/{exam_question.points} pts")
+                elif is_answered and exam_question:
+                    # Grade written answer using AI
+                    score, feedback = grade_written_answer_with_ai(
+                        question_text=exam_question.text,
+                        student_answer=student_answer,
+                        max_points=exam_question.points,
+                        expected_answer=exam_question.expected_answer
+                    )
+                    question.score = score
+                    question.feedback = feedback
+                    question.is_correct = (score >= exam_question.points * 0.5) if score is not None else None
+                    if score is not None:
+                        questions_graded += 1
+                        logger.info(f"    Written answer graded: {score}/{exam_question.points} pts")
+                else:
+                    # No exam question to compare with
+                    question.score = None
+                    question.feedback = "Unable to grade - no matching exam question found"
+                    question.is_correct = None
+                
+                if question.score is not None:
+                    total_score += question.score
+                
+                questions_processed += 1
+                db.session.add(question)
+                
+                # Process sub-questions
+                for sub_idx, sub_question_data in enumerate(question_data.get('subQuestions', [])):
+                    sub_question = SubmissionQuestion(
+                        id=str(uuid.uuid4()),
+                        section_id=section.id,
+                        parent_question_id=question.id,
+                        question_number=sub_question_data.get('questionNumber', f'{question.question_number}.{sub_idx + 1}'),
+                        order=sub_idx,
+                        question_text=sub_question_data.get('questionText'),
+                        question_type=sub_question_data.get('questionType', 'open'),
+                        student_answer=sub_question_data.get('studentAnswer'),
+                        is_answered=sub_question_data.get('isAnswered', False),
+                        score=0.0 if not sub_question_data.get('isAnswered', False) else None,
+                        feedback="No answer provided" if not sub_question_data.get('isAnswered', False) else "Sub-question grading not implemented"
+                    )
+                    db.session.add(sub_question)
+                    questions_processed += 1
+        
+        # Update submission with total score and status
+        submission.total_score = total_score
+        submission.confidence = questions_graded / questions_processed if questions_processed > 0 else 0.0
+        
+        # Determine status based on how many were auto-graded
+        if questions_graded == questions_processed:
+            submission.status = GradingStatus.GRADED
+        elif questions_graded > 0:
+            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+        else:
+            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+        
         db.session.commit()
         logger.info(
             "Saved submission transcript %s: %s pages, %s characters",

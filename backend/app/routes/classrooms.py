@@ -1,6 +1,7 @@
 from flask import Blueprint, jsonify, request
 from app.services.classroom_service import ClassroomService
 from app.utils.auth import require_auth, require_role
+from app.utils.helpers import internal_error
 
 classrooms_bp = Blueprint("classrooms", __name__, url_prefix="/api/classrooms")
 
@@ -37,7 +38,7 @@ def get_classrooms():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return internal_error(e)
 
 
 @classrooms_bp.route("/<classroom_id>", methods=["GET"])
