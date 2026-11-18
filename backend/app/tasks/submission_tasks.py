@@ -9,6 +9,7 @@ from app.models.submission import Submission, GradingStatus
 from app.models.exam import Exam
 from app.models.submission_section import SubmissionSection
 from app.models.submission_question import SubmissionQuestion
+from app.pipeline.answer_key import missing_answer_key
 from mistralai import Mistral
 import re
 
@@ -31,7 +32,14 @@ def grade_mcq_question(student_answer, exam_options, max_points):
         return None, "No options available for grading", None
     
     # Find correct option(s)
-    correct_options = [opt for opt in exam_options if opt.get('isCorrect', False)]
+    correct_options = [
+        option
+        for option in exam_options
+        if isinstance(option, dict)
+        and option.get('isCorrect') is True
+        and isinstance(option.get('id'), str)
+        and option['id'].strip()
+    ]
     
     if not correct_options:
         return None, "No correct answer marked in exam", None
@@ -352,6 +360,22 @@ def process_submission_ocr(self, submission_id):
         from app.models.question import Question
         from app.models.section import Section as ExamSection
         
+        all_exam_questions = Question.query.filter_by(exam_id=exam.id).all()
+        missing_keys = missing_answer_key(all_exam_questions)
+        if missing_keys:
+            logger.warning(
+                "Skipping grading for submission %s: exam %s has QCM questions "
+                "without a confirmed answer key: %s",
+                submission_id,
+                exam.id,
+                ", ".join(str(number) for number in missing_keys),
+            )
+            submission.total_score = None
+            submission.confidence = None
+            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+            db.session.commit()
+            return
+
         exam_sections = ExamSection.query.filter_by(exam_id=exam.id).all()
         exam_questions_map = {}
         for exam_section in exam_sections:
@@ -413,8 +437,9 @@ def process_submission_ocr(self, submission_id):
                     question.score = score
                     question.feedback = feedback
                     question.is_correct = is_correct
-                    questions_graded += 1
-                    logger.info(f"    MCQ graded: {score}/{exam_question.points} pts")
+                    if score is not None:
+                        questions_graded += 1
+                        logger.info(f"    MCQ graded: {score}/{exam_question.points} pts")
                 elif is_answered and exam_question:
                     # Grade written answer using AI
                     score, feedback = grade_written_answer_with_ai(
@@ -487,4 +512,3 @@ def process_submission_ocr(self, submission_id):
         db.session.add(submission)
         db.session.commit()
         raise self.retry(exc=e, countdown=60, max_retries=3)
-

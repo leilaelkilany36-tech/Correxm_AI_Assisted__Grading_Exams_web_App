@@ -187,15 +187,33 @@ class ExamService:
             Updated question as dictionary
         """
         from app.models.question import Question
+        from app.models.question import QuestionType
+        from app.pipeline.answer_key import has_valid_answer_key
         
         # Verify question belongs to this exam
         question = Question.query.filter_by(id=question_id, exam_id=exam_id).first()
         if not question:
             return None
+
+        updated_type = question.question_type
+        if 'questionType' in data:
+            try:
+                updated_type = QuestionType[data['questionType']]
+            except (KeyError, TypeError):
+                raise ValueError(f"Invalid question type: {data['questionType']}")
+
+        updated_options = data.get('options', question.options)
+        if updated_type == QuestionType.mcq and (
+            'options' in data or 'questionType' in data
+        ):
+            if not has_valid_answer_key(updated_options):
+                raise ValueError(
+                    "A QCM question must have at least one explicitly selected correct option."
+                )
         
         # Update allowed fields
         if 'options' in data:
-            question.options = data['options']
+            question.options = updated_options
         if 'text' in data:
             question.text = data['text']
         if 'points' in data:
@@ -203,8 +221,7 @@ class ExamService:
         if 'expectedAnswer' in data:
             question.expected_answer = data['expectedAnswer']
         if 'questionType' in data:
-            from app.models.question import QuestionType
-            question.question_type = QuestionType[data['questionType']]
+            question.question_type = updated_type
         
         question.updated_at = datetime.utcnow()
         db.session.commit()
