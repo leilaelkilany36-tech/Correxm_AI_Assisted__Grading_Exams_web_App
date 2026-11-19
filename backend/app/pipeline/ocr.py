@@ -1,4 +1,4 @@
-"""Lecture locale des PDF et OCR Groq page par page pour les scans."""
+﻿"""Lecture locale des PDF et OCR Groq page par page pour les scans."""
 
 import base64
 import logging
@@ -40,9 +40,6 @@ class OcrConfigurationError(RuntimeError):
     """Raised when a required OCR provider is not configured."""
 
 
-class LocalPdfEngine:
-    """Extrait la couche texte d'un PDF numérique sans appeler de modèle."""
-        """Read a local document and return its text and page count."""
 
 
 class LocalPdfEngine:
@@ -62,13 +59,13 @@ class LocalPdfEngine:
 
 
 class GroqOcrEngine:
-    """Transcrit un PDF scanné avec le modèle multimodal configuré sur Groq."""
+    """Transcrit un PDF scann├® avec le mod├¿le multimodal configur├® sur Groq."""
 
     def __init__(self) -> None:
         api_key = os.getenv("GROQ_API_KEY")
         if not api_key:
             raise OcrConfigurationError(
-                "GROQ_API_KEY manquante : impossible de lire une page scannée."
+                "GROQ_API_KEY manquante : impossible de lire une page scann├®e."
             )
         self.api_key: str = api_key
         self.model = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
@@ -88,17 +85,6 @@ class GroqOcrEngine:
         finally:
             document.close()
         return OcrResult(text="\n\n".join(pages).strip(), page_count=len(pages))
-
-
-def url_to_path(file_url: str) -> str:
-    """Retrouve le fichier dans uploads/ à partir de l'URL enregistrée en base."""
-            f"--- Page {index} ---\n\n{page.extract_text() or ''}".rstrip()
-            for index, page in enumerate(reader.pages, start=1)
-        ]
-        return OcrResult(
-            text="\n\n".join(pages).strip(),
-            page_count=len(reader.pages),
-        )
 
 
 def url_to_path(file_url: str) -> str:
@@ -122,7 +108,7 @@ def url_to_path(file_url: str) -> str:
 def read_document(
     path: str, scanned_page_engine: OcrEngine | None = None
 ) -> OcrResult:
-    """Lit les pages textuelles localement et envoie uniquement les scans à Groq."""
+    """Lit les pages textuelles localement et envoie uniquement les scans ├á Groq."""
     reader = PdfReader(path)
     pages = []
     scanned_pages = 0
@@ -139,7 +125,7 @@ def read_document(
         pages.append(f"--- Page {index} ---\n\n{text}")
 
     logger.info(
-        "PDF lu : %s pages au total, %s pages traitées par OCR",
+        "PDF lu : %s pages au total, %s pages trait├®es par OCR",
         len(reader.pages),
         scanned_pages,
     )
@@ -158,7 +144,7 @@ def _read_scanned_page(page: PageObject, engine: OcrEngine, page_number: int) ->
         if result.page_count != 1:
             raise ValueError(
                 f"Le moteur OCR doit retourner une page pour la page {page_number}, "
-                f"mais en a retourné {result.page_count}."
+                f"mais en a retourn├® {result.page_count}."
             )
         return result.text.strip()
 
@@ -181,8 +167,8 @@ def _transcribe_page(api_key: str, model: str, png: bytes) -> str:
                         {
                             "type": "text",
                             "text": (
-                                "Transcris fidèlement tout le texte visible sur cette page. "
-                                "Réponds uniquement avec le texte, sans commentaire."
+                                "Transcris fid├¿lement tout le texte visible sur cette page. "
+                                "R├®ponds uniquement avec le texte, sans commentaire."
                             ),
                         },
                         {
@@ -199,15 +185,15 @@ def _transcribe_page(api_key: str, model: str, png: bytes) -> str:
     )
     if response.status_code != 200:
         raise RuntimeError(
-            f"Groq OCR a répondu {response.status_code} : {response.text}"
+            f"Groq OCR a r├®pondu {response.status_code} : {response.text}"
         )
 
     try:
         content = response.json()["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError("Réponse Groq OCR invalide.") from exc
+        raise RuntimeError("R├®ponse Groq OCR invalide.") from exc
     if not isinstance(content, str):
-        raise RuntimeError("Réponse Groq OCR invalide : texte attendu.")
+        raise RuntimeError("R├®ponse Groq OCR invalide : texte attendu.")
     return content.strip()
     marker_index = url_path.find(marker)
     if marker_index == -1:
