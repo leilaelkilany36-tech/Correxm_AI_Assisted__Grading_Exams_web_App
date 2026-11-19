@@ -4,6 +4,9 @@ from app.utils.helpers import validate_pdf, internal_error
 from app.utils.auth import require_auth
 from app.models.classroom import Classroom, ClassroomStudent
 from app.models.exam import Exam
+import csv
+import io
+from flask import Response
 
 exams_bp = Blueprint("exams", __name__, url_prefix="/api/exams")
 
@@ -53,6 +56,8 @@ def create_exam(current_user):
         return jsonify({"success": False, "error": "Access denied"}), 403
 
     pdf_file = request.files.get("file")
+    if not pdf_file:
+       return jsonify({"success": False, "error": "Le sujet PDF de l'examen est obligatoire"}), 400
     if pdf_file:
         try:
             validate_pdf(pdf_file)
@@ -159,3 +164,57 @@ def update_question(current_user, exam_id, question_id):
         return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
         return internal_error(e)
+
+
+@exams_bp.route("/<exam_id>/export.csv", methods=["GET"])
+@require_auth
+def export_exam_results(current_user, exam_id):
+    """Export CSV des resultats d'un examen (admin ou enseignant proprietaire)."""
+    exam = Exam.query.get(exam_id)
+    if not exam:
+        return jsonify({"success": False, "error": "Exam not found"}), 404
+
+    if not _is_admin(current_user) and not _is_classroom_teacher(
+        current_user, exam.classroom
+    ):
+        return jsonify({"success": False, "error": "Access denied"}), 403
+
+    submissions = ExamService.get_exam_submissions(exam_id)
+
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    writer.writerow(
+        [
+            "Etudiant",
+            "Email",
+            "Statut",
+            "Note",
+            "Note maximale",
+            "Confiance",
+            "Depose le",
+        ]
+    )
+
+    for submission in submissions:
+        writer.writerow(
+            [
+                submission.get("studentName") or "",
+                submission.get("studentEmail") or "",
+                submission.get("status") or "",
+                submission.get("totalScore")
+                if submission.get("totalScore") is not None
+                else "",
+                exam.total_score,
+                submission.get("confidence")
+                if submission.get("confidence") is not None
+                else "",
+                submission.get("createdAt") or "",
+            ]
+        )
+
+    content = "\ufeff" + output.getvalue()  # BOM UTF-8 pour Excel
+    response = Response(content, mimetype="text/csv")
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="resultats_{exam_id}.csv"'
+    )
+    return response
