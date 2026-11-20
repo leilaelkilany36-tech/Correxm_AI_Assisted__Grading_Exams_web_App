@@ -1,0 +1,100 @@
+{
+  "ocr_cases": [
+    {
+      "id": "text-pdf-exact",
+      "reference": "Question 1. Répondre par quatre.",
+      "prediction": "Question 1. Répondre par quatre."
+    },
+    {
+      "id": "number-format-ocr",
+      "reference": "Question 2.a Calculer la somme.",
+      "prediction": "Q2a Calculer la somme."
+    },
+    {
+      "id": "single-character-ocr",
+      "reference": "La réponse est correcte.",
+      "prediction": "La réponse est correcce."
+    }
+  ],
+  "matching_cases": [
+    {
+      "id": "normalized-subquestion-number",
+      "exam_questions": [
+        {
+          "id": "q1a",
+          "question_number": "1.a",
+          "text": "Calculer la somme."
+        }
+      ],
+      "submission_question": {
+        "question_number": "Q1a",
+        "question_text": "Calculer la somme."
+      },
+      "expected_question_id": "q1a"
+    },
+    {
+      "id": "question-text-fallback",
+      "exam_questions": [
+        {
+          "id": "q2",
+          "question_number": "2",
+          "text": "Définir une fonction."
+        }
+      ],
+      "submission_question": {
+        "question_number": "",
+        "question_text": "Définir une fonction."
+      },
+      "expected_question_id": "q2"
+    },
+    {
+      "id": "unmatched-ocr-question",
+      "exam_questions": [
+        {
+          "id": "q3a",
+          "question_number": "3.a",
+          "text": "Résoudre le système."
+        }
+      ],
+      "submission_question": {
+        "question_number": "3.c",
+        "question_text": "Étudier la fonction."
+      },
+      "expected_question_id": "q3a"
+    }
+  ],
+  "grading_cases": [
+    {
+      "id": "exact-score",
+      "expected_score": 2.0,
+      "predicted_score": 2.0,
+      "max_points": 2.0
+    },
+    {
+      "id": "partial-credit",
+      "expected_score": 1.5,
+      "predicted_score": 1.25,
+      "max_points": 2.0
+    },
+    {
+      "id": "score-above-question-limit",
+      "expected_score": 2.0,
+      "predicted_score": 2.5,
+      "max_points": 2.0
+    }
+  ],
+  "subquestion_cases": [
+    {
+      "id": "complete-subquestions",
+      "scores": [1.0, 1.5],
+      "expected_count": 2,
+      "expected_parent_score": 2.5
+    },
+    {
+      "id": "missing-subquestion-score",
+      "scores": [1.0, null],
+      "expected_count": 2,
+      "expected_parent_score": null
+    }
+  ]
+}
