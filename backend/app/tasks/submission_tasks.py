@@ -4,13 +4,12 @@ import json
 import re
 import uuid
 import requests
+from pypdf import PdfReader
 from app.config.rq import celery
 from app.config.database import db
 from app.models.submission import Submission, GradingStatus
 from app.models.exam import Exam
 from app.pipeline.ocr import (
-    OcrConfigurationError,
-    read_document,
     url_to_path,
 )
 from app.models.submission_section import SubmissionSection
@@ -19,7 +18,12 @@ from app.pipeline.answer_key import missing_answer_key
 from app.pipeline.question_matching import QuestionMatcher
 from app.pipeline.grading_scale import clamp_question_score, scale_score_to_total
 from app.pipeline.subquestion_grading import aggregate_subquestion_scores
-from app.pipeline.question_matching import QuestionMatcher
+from app.pipeline.anonymize import (
+    anonymize_data,
+    anonymize_text,
+    anonymized_pdf_data_url,
+    student_terms,
+)
 from mistralai import Mistral
 
 logger = logging.getLogger(__name__)
@@ -81,7 +85,13 @@ def grade_mcq_question(student_answer, exam_options, max_points):
         return 0.0, f"✗ Incorrect. You answered {student_answer}, but the correct answer is {correct_answer}.", False
 
 
-def grade_written_answer_with_ai(question_text, student_answer, max_points, expected_answer=None):
+def grade_written_answer_with_ai(
+    question_text,
+    student_answer,
+    max_points,
+    expected_answer=None,
+    known_terms=None,
+):
     """
     Grade a written answer using Mistral AI
     
@@ -95,6 +105,9 @@ def grade_written_answer_with_ai(question_text, student_answer, max_points, expe
         (score, feedback)
     """
     try:
+        question_text = anonymize_text(question_text, known_terms)
+        student_answer = anonymize_text(student_answer, known_terms)
+        expected_answer = anonymize_text(expected_answer, known_terms)
         api_key = os.getenv("MISTRAL_API_KEY")
         if not api_key:
             logger.error("MISTRAL_API_KEY not set for AI grading")
@@ -162,7 +175,7 @@ Feedback: [Your detailed feedback here]
         return None, f"AI grading failed: {str(e)}"
 
 
-def _grade_submission_question(submission_question, exam_question):
+def _grade_submission_question(submission_question, exam_question, known_terms=None):
     """Grade one leaf question; aggregate parents with subquestions separately."""
     if not submission_question.is_answered:
         return 0.0, "No answer provided", False, False
@@ -187,6 +200,7 @@ def _grade_submission_question(submission_question, exam_question):
             student_answer=submission_question.student_answer,
             max_points=exam_question.points,
             expected_answer=exam_question.expected_answer,
+            known_terms=known_terms,
         )
         is_correct = (
             score >= exam_question.points * 0.5 if score is not None else None
@@ -342,12 +356,14 @@ def process_submission_ocr(self, submission_id):
             )
 
         pdf_path = url_to_path(submission.file_url)
-        logger.info(f"Reading submission {submission_id} from {pdf_path}")
-        result = read_document(pdf_path)
-        submission.submission_transcript = result.text
-        submission.page_count = result.page_count
+        with open(pdf_path, "rb") as pdf_file:
+            pdf_bytes = pdf_file.read()
+        pdf_page_count = len(PdfReader(pdf_path).pages)
+        known_terms = student_terms(submission.student)
+        document_data_url = anonymized_pdf_data_url(pdf_bytes)
+        submission.page_count = pdf_page_count
         
-        logger.info(f"Starting OCR for submission {submission_id} using URL {submission.file_url}")
+        logger.info("Starting OCR for submission %s with anonymized PDF", submission_id)
         
         # Make direct HTTP request to Mistral OCR API
         ocr_url = "https://api.mistral.ai/v1/ocr"
@@ -360,8 +376,7 @@ def process_submission_ocr(self, submission_id):
             "model": "mistral-ocr-latest",
             "document": {
                 "type": "document_url",
-                # "document_url": "https://s3.tebi.io/ensiasd-corrections/qcm%20%281%29-scan.pdf"
-                "document_url": submission.file_url
+                "document_url": document_data_url
             },
             "document_annotation_format": {
                 "type": "json_schema",
@@ -389,7 +404,10 @@ def process_submission_ocr(self, submission_id):
         if "pages" in ocr_data:
             logger.info(f"Processing {len(ocr_data['pages'])} pages")
             for page_idx, page in enumerate(ocr_data["pages"]):
-                page_markdown = page.get("markdown", "")
+                page_markdown = anonymize_text(
+                    page.get("markdown", ""),
+                    known_terms,
+                )
                 
                 # Replace image placeholders with base64
                 images = page.get("images", [])
@@ -430,6 +448,7 @@ def process_submission_ocr(self, submission_id):
         if isinstance(structured_data, str):
             logger.info(f"Parsing structured data from JSON string")
             structured_data = json.loads(structured_data)
+        structured_data = anonymize_data(structured_data, known_terms)
         
         logger.info(f"Structured data type: {type(structured_data)}")
         logger.info(f"Structured data keys: {list(structured_data.keys()) if isinstance(structured_data, dict) else 'Not a dict'}")
@@ -545,7 +564,7 @@ def process_submission_ocr(self, submission_id):
                     question.is_correct = None
                 else:
                     score, feedback, is_correct, graded = _grade_submission_question(
-                        question, exam_question
+                        question, exam_question, known_terms
                     )
                     question.score = score
                     question.feedback = feedback
@@ -599,7 +618,7 @@ def process_submission_ocr(self, submission_id):
                         sub_question.exam_question_id = exam_sub_question.id
 
                     score, feedback, is_correct, graded = _grade_submission_question(
-                        sub_question, exam_sub_question
+                        sub_question, exam_sub_question, known_terms
                     )
                     sub_question.score = score
                     sub_question.feedback = feedback
@@ -684,10 +703,10 @@ def process_submission_ocr(self, submission_id):
         logger.info(
             "Saved submission transcript %s: %s pages, %s characters",
             submission_id,
-            result.page_count,
-            len(result.text),
+            submission.page_count,
+            len(submission.submission_transcript or ""),
         )
-    except (OcrConfigurationError, PermanentSubmissionProcessingError):
+    except PermanentSubmissionProcessingError:
         logger.exception(
             "Permanent processing error for submission %s",
             submission_id,
