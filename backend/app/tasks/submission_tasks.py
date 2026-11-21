@@ -24,7 +24,7 @@ from app.pipeline.anonymize import (
     anonymized_pdf_data_url,
     student_terms,
 )
-from mistralai import Mistral
+from app.pipeline.llm_client import GroqLlmClient, LlmConfigurationError
 
 logger = logging.getLogger(__name__)
 MAX_PROCESSING_RETRIES = 3
@@ -93,7 +93,7 @@ def grade_written_answer_with_ai(
     known_terms=None,
 ):
     """
-    Grade a written answer using Mistral AI
+    Grade a written answer using the shared Groq-compatible LLM client
     
     Args:
         question_text: The exam question text
@@ -108,12 +108,8 @@ def grade_written_answer_with_ai(
         question_text = anonymize_text(question_text, known_terms)
         student_answer = anonymize_text(student_answer, known_terms)
         expected_answer = anonymize_text(expected_answer, known_terms)
-        api_key = os.getenv("MISTRAL_API_KEY")
-        if not api_key:
-            logger.error("MISTRAL_API_KEY not set for AI grading")
-            return None, "AI grading unavailable - API key not configured"
-        
-        # Construct grading prompt
+        client = GroqLlmClient()
+
         prompt = f"""You are an exam grader. Grade the following student answer.
 
 **Question:**
@@ -137,39 +133,29 @@ def grade_written_answer_with_ai(
 - Consider partial credit for partially correct answers
 
 **Response format:**
-Score: [X.X out of {max_points}]
-Feedback: [Your detailed feedback here]
+Respond only with valid JSON:
+{{"score": <number>, "feedback": "<text>"}}
 """
-        
-        # Call Mistral AI
-        client = Mistral(api_key=api_key)
-        response = client.chat.complete(
-            model="mistral-large-latest",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3  # Lower temperature for more consistent grading
+
+        result = client.chat_json(
+            [{"role": "user", "content": prompt}],
+            temperature=0.3,
         )
-        
-        ai_response = response.choices[0].message.content
-        logger.debug(f"AI grading response: {ai_response}")
-        
-        # Parse the AI response to extract score and feedback
-        score = None
-        feedback = ai_response
-        
-        # Try to extract score from response
-        score_match = re.search(r'Score:\s*(\d+\.?\d*)', ai_response, re.IGNORECASE)
-        if score_match:
-            score = float(score_match.group(1))
-            # Ensure score doesn't exceed max_points
-            score = min(score, max_points)
-        
-        # Try to extract feedback
-        feedback_match = re.search(r'Feedback:\s*(.+)', ai_response, re.IGNORECASE | re.DOTALL)
-        if feedback_match:
-            feedback = feedback_match.group(1).strip()
-        
+        if not isinstance(result, dict):
+            raise ValueError("LLM grading response must be a JSON object")
+        score = result.get("score")
+        feedback = result.get("feedback")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            score = None
+        else:
+            score = min(max(float(score), 0.0), max_points)
+        if not isinstance(feedback, str):
+            feedback = "AI grading response did not include feedback"
         return score, feedback
-        
+
+    except LlmConfigurationError as e:
+        logger.error("LLM configuration error: %s", e)
+        return None, "AI grading unavailable - API key not configured"
     except Exception as e:
         logger.error(f"Error during AI grading: {e}")
         return None, f"AI grading failed: {str(e)}"
@@ -439,10 +425,29 @@ def process_submission_ocr(self, submission_id):
         structured_data = ocr_data.get("document_annotation")
         
         if not structured_data:
-            logger.warning(f"No structured data extracted for submission {submission_id}")
-            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
-            db.session.commit()
-            return
+            logger.warning(
+                "No document annotation returned for submission %s; structuring transcript",
+                submission_id,
+            )
+            try:
+                llm = GroqLlmClient()
+                structured_data = llm.structure_json(
+                    markdown_content.strip(),
+                    SUBMISSION_STRUCTURE_SCHEMA,
+                    instructions=(
+                        "Extract the student's answers and nested sub-questions "
+                        "from the exam transcription."
+                    ),
+                )
+            except LlmConfigurationError as error:
+                logger.error(
+                    "Cannot structure submission %s: %s",
+                    submission_id,
+                    error,
+                )
+                submission.status = GradingStatus.FAILED
+                db.session.commit()
+                return
         
         # Parse if it's a string
         if isinstance(structured_data, str):
