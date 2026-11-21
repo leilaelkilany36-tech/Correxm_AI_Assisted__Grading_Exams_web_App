@@ -1,7 +1,11 @@
 import logging
+import uuid
 from app.config.rq import celery
 from app.config.database import db
 from app.models.exam import Exam
+from app.models.section import Section, SectionType
+from app.models.question import Question, QuestionType
+from app.pipeline.structuration import structure_exam_text
 from app.pipeline.ocr import (
     OcrConfigurationError,
     read_document,
@@ -131,6 +135,87 @@ def process_exam_ocr(self, exam_id):
         logger.info(f"Reading exam {exam_id} from {pdf_path}")
         result = read_document(pdf_path)
         exam.exam_transcript = result.text
+        structured = structure_exam_text(result.text, EXAM_STRUCTURE_SCHEMA)
+
+        for existing_section in list(exam.sections):
+            db.session.delete(existing_section)
+        db.session.flush()
+
+        for section_index, section_data in enumerate(structured["sections"]):
+            try:
+                section_type = SectionType(section_data.get("type", "written"))
+            except ValueError:
+                section_type = SectionType.written
+            section = Section(
+                id=str(uuid.uuid4()),
+                exam_id=exam.id,
+                title=section_data.get("title", f"Section {section_index + 1}") ,
+                type=section_type,
+                order=section_index,
+                points=section_data.get("points"),
+            )
+            db.session.add(section)
+            db.session.flush()
+
+            for question_index, question_data in enumerate(
+                section_data.get("questions", [])
+            ):
+                question_text = (
+                    question_data.get("question")
+                    or question_data.get("questionText")
+                )
+                try:
+                    question_type = QuestionType(
+                        question_data.get("questionType", "open")
+                    )
+                except ValueError:
+                    question_type = QuestionType.open
+                question = Question(
+                    id=str(uuid.uuid4()),
+                    exam_id=exam.id,
+                    section_id=section.id,
+                    question_number=(
+                        question_data.get("questionNumber")
+                        or str(question_index + 1)
+                    ),
+                    order=question_index,
+                    text=question_text,
+                    question_type=question_type,
+                    points=question_data.get("points", 1.0),
+                    options=question_data.get("options"),
+                )
+                db.session.add(question)
+                db.session.flush()
+
+                for sub_index, sub_data in enumerate(
+                    question_data.get("subQuestions", [])
+                ):
+                    sub_text = sub_data.get("question") or sub_data.get("text")
+                    if not sub_text:
+                        continue
+                    try:
+                        sub_type = QuestionType(
+                            sub_data.get("questionType", "open")
+                        )
+                    except ValueError:
+                        sub_type = QuestionType.open
+                    sub_question = Question(
+                        id=str(uuid.uuid4()),
+                        exam_id=exam.id,
+                        section_id=section.id,
+                        parent_question_id=question.id,
+                        question_number=(
+                            sub_data.get("questionNumber")
+                            or f"{question.question_number}.{sub_index + 1}"
+                        ),
+                        order=sub_index,
+                        text=sub_text,
+                        question_type=sub_type,
+                        points=sub_data.get("points", 1.0),
+                        options=sub_data.get("options"),
+                    )
+                    db.session.add(sub_question)
+
         db.session.commit()
         logger.info(
             "Saved exam transcript %s: %s pages, %s characters",
