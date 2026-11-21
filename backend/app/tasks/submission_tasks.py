@@ -30,6 +30,11 @@ from app.pipeline.llm_client import (
     LlmResponseError,
 )
 from app.pipeline.structuration import structure_submission_text
+from app.pipeline.qcm_opencv import (
+    combine_page_results,
+    detect_pdf_marks,
+    reconcile_mcq_detection,
+)
 
 logger = logging.getLogger(__name__)
 MAX_PROCESSING_RETRIES = 3
@@ -353,6 +358,16 @@ def process_submission_ocr(self, submission_id):
         known_terms = student_terms(submission.student)
         document_data_url = anonymized_pdf_data_url(pdf_bytes)
         submission.page_count = pdf_page_count
+        try:
+            qcm_page_results = detect_pdf_marks(pdf_bytes)
+        except (RuntimeError, ValueError, OSError) as error:
+            logger.warning(
+                "OpenCV QCM detection unavailable for submission %s: %s",
+                submission_id,
+                error,
+            )
+            qcm_page_results = []
+        qcm_detection = combine_page_results(qcm_page_results)
         
         logger.info("Starting OCR for submission %s with anonymized PDF", submission_id)
         
@@ -514,6 +529,7 @@ def process_submission_ocr(self, submission_id):
         total_score = 0.0
         questions_processed = 0
         questions_graded = 0
+        qcm_needs_manual_review = False
         
         for section_idx, section_data in enumerate(structured_data.get('sections', [])):
             section = SubmissionSection(
@@ -579,6 +595,24 @@ def process_submission_ocr(self, submission_id):
                         questions_graded += 1
                     if score is not None:
                         total_score += score
+                    if (
+                        question_type_is_mcq := getattr(
+                            exam_question.question_type,
+                            "value",
+                            exam_question.question_type,
+                        )
+                    ) == "mcq":
+                        student_answer, mcq_review, mcq_feedback = reconcile_mcq_detection(
+                            question.student_answer,
+                            question.is_answered,
+                            qcm_detection,
+                        )
+                        question.student_answer = student_answer
+                        if mcq_review:
+                            question.score = None
+                            question.is_correct = None
+                            question.feedback = mcq_feedback
+                            qcm_needs_manual_review = True
 
                 db.session.add(question)
 
@@ -633,6 +667,23 @@ def process_submission_ocr(self, submission_id):
                     if graded:
                         questions_graded += 1
                     sub_question_scores.append(score)
+                    sub_question_type = getattr(
+                        exam_sub_question.question_type,
+                        "value",
+                        exam_sub_question.question_type,
+                    ) if exam_sub_question else sub_question.question_type
+                    if sub_question_type == "mcq":
+                        sub_answer, mcq_review, mcq_feedback = reconcile_mcq_detection(
+                            sub_question.student_answer,
+                            sub_question.is_answered,
+                            qcm_detection,
+                        )
+                        sub_question.student_answer = sub_answer
+                        if mcq_review:
+                            sub_question.score = None
+                            sub_question.is_correct = None
+                            sub_question.feedback = mcq_feedback
+                            qcm_needs_manual_review = True
 
                     if exam_sub_question:
                         sub_question.exam_question_id = exam_sub_question.id
@@ -697,7 +748,9 @@ def process_submission_ocr(self, submission_id):
         submission.confidence = questions_graded / questions_processed if questions_processed > 0 else 0.0
         
         # Determine status based on how many were auto-graded
-        if questions_processed > 0 and questions_graded == questions_processed:
+        if qcm_needs_manual_review:
+            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
+        elif questions_processed > 0 and questions_graded == questions_processed:
             submission.status = GradingStatus.GRADED
         elif questions_graded > 0:
             submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
