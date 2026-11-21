@@ -1,0 +1,125 @@
+"""Deterministic application of LLM-produced rubric awards."""
+
+from statistics import median
+from typing import Any
+
+from app.pipeline.grading_scale import clamp_question_score
+from app.pipeline.llm_client import GroqLlmClient
+
+
+class GradingEngine:
+    """Ask for rubric awards as JSON, then compute and clamp the score in code."""
+
+    def __init__(self, *, passes: int = 3, llm_client: Any | None = None):
+        if passes < 1:
+            raise ValueError("The grading engine requires at least one pass")
+        self.passes = passes
+        self.llm = llm_client or GroqLlmClient()
+
+    def grade_written_answer(
+        self,
+        *,
+        question_text: str,
+        student_answer: str,
+        max_points: float,
+        expected_answer: str | None,
+        grading_criteria: str | None,
+    ) -> tuple[float | None, str, bool]:
+        prompt = self._build_prompt(
+            question_text=question_text,
+            student_answer=student_answer,
+            max_points=max_points,
+            expected_answer=expected_answer,
+            grading_criteria=grading_criteria,
+        )
+        awards: list[float] = []
+        feedbacks: list[str] = []
+
+        for _ in range(self.passes):
+            result = self.llm.chat_json(
+                [{"role": "user", "content": prompt}],
+                temperature=0.2,
+            )
+            awarded, feedback = self._validate_pass(
+                result,
+                max_points=max_points,
+            )
+            if awarded is None:
+                continue
+            awards.append(awarded)
+            feedbacks.append(feedback)
+
+        if not awards:
+            return None, "La note n'a pas pu être obtenue sous forme JSON.", True
+        score = clamp_question_score(median(awards), max_points)
+        spread = max(awards) - min(awards)
+        if len(awards) < self.passes or spread > max(max_points * 0.25, 0.5):
+            return (
+                score,
+                self._combine_feedback(feedbacks),
+                True,
+            )
+        return score, self._combine_feedback(feedbacks), False
+
+    @staticmethod
+    def _build_prompt(
+        *,
+        question_text: str,
+        student_answer: str,
+        max_points: float,
+        expected_answer: str | None,
+        grading_criteria: str | None,
+    ) -> str:
+        rubric = expected_answer or grading_criteria
+        rubric_section = (
+            f"\n**Réponse attendue / barème du professeur :**\n{rubric}\n"
+            if rubric
+            else "\n**Barème disponible :**\nAucune réponse attendue détaillée n'a été fournie.\n"
+        )
+        return (
+            "You are an exam grader. Evaluate the student's answer using the "
+            "professor's rubric and the maximum points below.\n\n"
+            f"**Question :**\n{question_text}\n\n"
+            f"**Réponse de l'étudiant :**\n{student_answer}\n"
+            f"{rubric_section}\n"
+            f"**Maximum :** {max_points} points\n\n"
+            "Return only valid JSON with exactly these fields:\n"
+            '{"earned": <number between 0 and maximum>, '
+            '"feedback": "<concise feedback>"}\n'
+            "Do not return a score outside the maximum. "
+            "Use the professor's rubric only; do not invent missing criteria."
+        )
+
+    @staticmethod
+    def _validate_pass(
+        result: Any,
+        *,
+        max_points: float,
+    ) -> tuple[float | None, str]:
+        if not isinstance(result, dict):
+            return None, ""
+        earned = result.get("earned")
+        feedback = result.get("feedback")
+        if (
+            isinstance(earned, bool)
+            or not isinstance(earned, (int, float))
+        ):
+            return None, ""
+        awarded = float(earned)
+        if not 0 <= awarded <= max_points:
+            return None, ""
+        safe_feedback = (
+            feedback.strip()
+            if isinstance(feedback, str) and feedback.strip()
+            else "Aucun commentaire détaillé fourni."
+        )
+        return awarded, safe_feedback
+
+    @staticmethod
+    def _combine_feedback(feedbacks: list[str]) -> str:
+        if not feedbacks:
+            return "Impossible de produire un feedback fiable."
+        unique = list(dict.fromkeys(feedbacks))
+        if len(unique) == 1:
+            return unique[0]
+        return " ".join(unique[:2])
