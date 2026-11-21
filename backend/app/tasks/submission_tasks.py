@@ -29,6 +29,7 @@ from app.pipeline.llm_client import (
     LlmConfigurationError,
     LlmResponseError,
 )
+from app.pipeline.grading_engine import GradingEngine
 from app.pipeline.structuration import structure_submission_text
 from app.pipeline.qcm_opencv import (
     combine_page_results,
@@ -101,6 +102,7 @@ def grade_written_answer_with_ai(
     max_points,
     expected_answer=None,
     known_terms=None,
+    grading_criteria=None,
 ):
     """
     Grade a written answer using the shared Groq-compatible LLM client
@@ -118,67 +120,38 @@ def grade_written_answer_with_ai(
         question_text = anonymize_text(question_text, known_terms)
         student_answer = anonymize_text(student_answer, known_terms)
         expected_answer = anonymize_text(expected_answer, known_terms)
-        client = GroqLlmClient()
-
-        prompt = f"""You are an exam grader. Grade the following student answer.
-
-**Question:**
-{question_text}
-
-**Student's Answer:**
-{student_answer}
-"""
-        
-        if expected_answer:
-            prompt += f"""
-**Expected Answer/Rubric:**
-{expected_answer}
-"""
-        
-        prompt += f"""
-**Instructions:**
-- Assign a score from 0 to {max_points} points
-- Provide constructive feedback explaining why you gave this score
-- Be fair but thorough
-- Consider partial credit for partially correct answers
-
-**Response format:**
-Respond only with valid JSON:
-{{"score": <number>, "feedback": "<text>"}}
-"""
-
-        result = client.chat_json(
-            [{"role": "user", "content": prompt}],
-            temperature=0.3,
+        engine = GradingEngine(llm_client=GroqLlmClient())
+        score, feedback, needs_review = engine.grade_written_answer(
+            question_text=question_text,
+            student_answer=student_answer,
+            max_points=max_points,
+            expected_answer=expected_answer,
+            grading_criteria=grading_criteria,
         )
-        if not isinstance(result, dict):
-            raise ValueError("LLM grading response must be a JSON object")
-        score = result.get("score")
-        feedback = result.get("feedback")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
-            score = None
-        else:
-            score = min(max(float(score), 0.0), max_points)
-        if not isinstance(feedback, str):
-            feedback = "AI grading response did not include feedback"
-        return score, feedback
+        return score, feedback, needs_review
 
     except LlmConfigurationError as e:
         logger.error("LLM configuration error: %s", e)
-        return None, "AI grading unavailable - API key not configured"
+        return None, "AI grading unavailable - API key not configured", True
     except Exception as e:
         logger.error(f"Error during AI grading: {e}")
-        return None, f"AI grading failed: {str(e)}"
+        return None, f"AI grading failed: {str(e)}", True
 
 
-def _grade_submission_question(submission_question, exam_question, known_terms=None):
+def _grade_submission_question(
+    submission_question,
+    exam_question,
+    known_terms=None,
+    grading_criteria=None,
+):
     """Grade one leaf question; aggregate parents with subquestions separately."""
     if not submission_question.is_answered:
-        return 0.0, "No answer provided", False, False
+        return 0.0, "No answer provided", False, False, False
 
     if exam_question is None:
-        return None, "Unable to grade - no matching exam question found", None, False
+        return None, "Unable to grade - no matching exam question found", None, False, True
 
+    needs_review = False
     question_type = getattr(
         exam_question.question_type,
         "value",
@@ -191,18 +164,19 @@ def _grade_submission_question(submission_question, exam_question, known_terms=N
             exam_question.points,
         )
     else:
-        score, feedback = grade_written_answer_with_ai(
+        score, feedback, needs_review = grade_written_answer_with_ai(
             question_text=exam_question.text,
             student_answer=submission_question.student_answer,
             max_points=exam_question.points,
             expected_answer=exam_question.expected_answer,
             known_terms=known_terms,
+            grading_criteria=grading_criteria,
         )
         is_correct = (
             score >= exam_question.points * 0.5 if score is not None else None
         )
     score = clamp_question_score(score, exam_question.points)
-    return score, feedback, is_correct, score is not None
+    return score, feedback, is_correct, score is not None, needs_review
 
 
 # JSON Schema for structured submission parsing (complete document with questions AND answers)
@@ -529,6 +503,7 @@ def process_submission_ocr(self, submission_id):
         total_score = 0.0
         questions_processed = 0
         questions_graded = 0
+        grading_needs_manual_review = False
         qcm_needs_manual_review = False
         
         for section_idx, section_data in enumerate(structured_data.get('sections', [])):
@@ -584,8 +559,11 @@ def process_submission_ocr(self, submission_id):
                     question.feedback = "Score is calculated from sub-questions"
                     question.is_correct = None
                 else:
-                    score, feedback, is_correct, graded = _grade_submission_question(
-                        question, exam_question, known_terms
+                    score, feedback, is_correct, graded, needs_review = _grade_submission_question(
+                        question,
+                        exam_question,
+                        known_terms,
+                        getattr(exam, "grading_criteria", None),
                     )
                     question.score = score
                     question.feedback = feedback
@@ -595,6 +573,8 @@ def process_submission_ocr(self, submission_id):
                         questions_graded += 1
                     if score is not None:
                         total_score += score
+                    if needs_review:
+                        grading_needs_manual_review = True
                     if (
                         question_type_is_mcq := getattr(
                             exam_question.question_type,
@@ -656,8 +636,11 @@ def process_submission_ocr(self, submission_id):
                         matched_sub_question_ids.add(exam_sub_question.id)
                         sub_question.exam_question_id = exam_sub_question.id
 
-                    score, feedback, is_correct, graded = _grade_submission_question(
-                        sub_question, exam_sub_question, known_terms
+                    score, feedback, is_correct, graded, needs_review = _grade_submission_question(
+                        sub_question,
+                        exam_sub_question,
+                        known_terms,
+                        getattr(exam, "grading_criteria", None),
                     )
                     sub_question.score = score
                     sub_question.feedback = feedback
@@ -667,6 +650,8 @@ def process_submission_ocr(self, submission_id):
                     if graded:
                         questions_graded += 1
                     sub_question_scores.append(score)
+                    if needs_review:
+                        grading_needs_manual_review = True
                     sub_question_type = getattr(
                         exam_sub_question.question_type,
                         "value",
@@ -748,7 +733,7 @@ def process_submission_ocr(self, submission_id):
         submission.confidence = questions_graded / questions_processed if questions_processed > 0 else 0.0
         
         # Determine status based on how many were auto-graded
-        if qcm_needs_manual_review:
+        if qcm_needs_manual_review or grading_needs_manual_review:
             submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
         elif questions_processed > 0 and questions_graded == questions_processed:
             submission.status = GradingStatus.GRADED
