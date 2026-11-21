@@ -9,6 +9,27 @@ from app.pipeline import ocr
 
 
 class PipelineOcrTests(unittest.TestCase):
+    def test_remote_ocr_requires_an_api_key(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(ocr.OcrConfigurationError):
+                ocr.RemoteOcrEngine()
+
+    def test_remote_ocr_uses_dedicated_environment(self):
+        with patch.dict(
+            os.environ,
+            {
+                "OCR_BASE_URL": "https://ocr.example/v1",
+                "OCR_API_KEY": "remote-key",
+                "OCR_MODEL": "remote-ocr-model",
+            },
+            clear=True,
+        ):
+            engine = ocr.RemoteOcrEngine()
+
+        self.assertEqual(engine.base_url, "https://ocr.example/v1")
+        self.assertEqual(engine.api_key, "remote-key")
+        self.assertEqual(engine.model, "remote-ocr-model")
+
     def test_local_pdf_engine_extracts_each_page(self):
         pages = [Mock(), Mock()]
         pages[0].extract_text.return_value = "Texte de la première page"
@@ -121,25 +142,18 @@ class PipelineOcrTests(unittest.TestCase):
 
         self.assertEqual(resolved, os.path.normpath(str(Path(temp_dir) / upload)))
 
-    def test_groq_request_sends_bearer_key_and_image(self):
-        response = Mock(status_code=200)
-        response.json.return_value = {
-            "choices": [{"message": {"content": "Texte extrait"}}]
-        }
-
-        with patch.object(ocr.requests, "post", return_value=response) as post:
-            result = ocr._transcribe_page("test-key", "vision-model", b"png-data")
-
+    def test_transcribe_page_sends_image_through_the_llm_client(self):
+        with patch.object(ocr, "GroqLlmClient") as client_cls:
+            client_cls.return_value.chat.return_value = " Texte extrait "
+            result = ocr._transcribe_page(
+                "test-key", "vision-model", b"png-data", base_url="https://ocr.example/v1"
+            )
         self.assertEqual(result, "Texte extrait")
-        self.assertEqual(
-            post.call_args.kwargs["headers"]["Authorization"], "Bearer test-key"
+        client_cls.assert_called_once_with(
+            base_url="https://ocr.example/v1", api_key="test-key", model="vision-model"
         )
-        self.assertIn(
-            "data:image/png;base64,",
-            post.call_args.kwargs["json"]["messages"][0]["content"][1]["image_url"][
-                "url"
-            ],
-        )
+        content = client_cls.return_value.chat.call_args.args[0][0]["content"]
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
 
 
 if __name__ == "__main__":
