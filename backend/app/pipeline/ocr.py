@@ -1,4 +1,4 @@
-﻿"""Lecture locale des PDF et OCR Groq page par page pour les scans."""
+"""Read PDFs locally and send only the scanned pages to a remote OCR service."""
 
 import base64
 import logging
@@ -9,21 +9,14 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import unquote, urlparse
 
-import requests
 from pypdf import PageObject, PdfReader, PdfWriter
+
+from app.pipeline.anonymize import mask_pdf_header
 from app.pipeline.llm_client import GroqLlmClient
 
 logger = logging.getLogger(__name__)
 
-GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-"""Local PDF text extraction behind a replaceable document-reading interface."""
-
-import os
-from dataclasses import dataclass
-from typing import Protocol
-from urllib.parse import unquote, urlparse
-
-from pypdf import PdfReader
+DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 
 
 @dataclass(frozen=True)
@@ -34,13 +27,11 @@ class OcrResult:
 
 class OcrEngine(Protocol):
     def read(self, path: str) -> OcrResult:
-        """Lit un fichier PDF local et renvoie le texte ainsi que le nombre de pages."""
+        """Read a local PDF file and return its text and page count."""
 
 
 class OcrConfigurationError(RuntimeError):
     """Raised when a required OCR provider is not configured."""
-
-
 
 
 class LocalPdfEngine:
@@ -59,21 +50,36 @@ class LocalPdfEngine:
         return (page.extract_text() or "").strip()
 
 
-class GroqOcrEngine:
-    """Transcrit un PDF scanne avec le modele multimodal configure."""
+class RemoteOcrEngine:
+    """Transcribe scanned pages through a configurable OpenAI-compatible vision API."""
 
     def __init__(self) -> None:
-        api_key = os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY")
+        self.base_url = (
+            os.getenv("OCR_BASE_URL") or os.getenv("LLM_BASE_URL") or DEFAULT_BASE_URL
+        ).rstrip("/")
+        # No silent fallback to the text model: OCR needs a model that accepts images.
+        model = os.getenv("OCR_MODEL")
+        if not model:
+            raise OcrConfigurationError(
+                "OCR_MODEL manquante : choisissez un modèle qui accepte les images."
+            )
+        self.model: str = model
+        api_key = os.getenv("OCR_API_KEY") or self._shared_llm_key()
         if not api_key:
             raise OcrConfigurationError(
-                "LLM_API_KEY ou GROQ_API_KEY manquante : impossible de lire une page scannee."
+                "OCR_API_KEY manquante : impossible de lire une page scannée."
             )
         self.api_key: str = api_key
-        self.model = (
-            os.getenv("LLM_MODEL")
-            or os.getenv("GROQ_MODEL")
-            or "qwen/qwen3-32b"
-        )
+
+    def _shared_llm_key(self) -> str | None:
+        """Reuse the LLM key only when the LLM and OCR URLs point to the same provider.
+
+        Otherwise the key of one provider would be sent to another one.
+        """
+        llm_url = (os.getenv("LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+        if llm_url != self.base_url:
+            return None
+        return os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY")
 
     def read(self, path: str) -> OcrResult:
         import pymupdf
@@ -83,17 +89,21 @@ class GroqOcrEngine:
         try:
             for index, page in enumerate(document, start=1):
                 image = page.get_pixmap(dpi=120).tobytes("png")
-                pages.append(
-                    f"--- Page {index} ---\n\n"
-                    f"{_transcribe_page(self.api_key, self.model, image)}"
+                text = _transcribe_page(
+                    self.api_key, self.model, image, base_url=self.base_url
                 )
+                pages.append(f"--- Page {index} ---\n\n{text}")
         finally:
             document.close()
         return OcrResult(text="\n\n".join(pages).strip(), page_count=len(pages))
 
 
+class GroqOcrEngine(RemoteOcrEngine):
+    """Backward-compatible name for the default remote OCR engine."""
+
+
 def url_to_path(file_url: str) -> str:
-    """Resolve an upload URL or local path to an existing local file."""
+    """Resolve an upload URL or local path to an existing local file inside ./uploads."""
     if file_url and os.path.isfile(file_url):
         return file_url
 
@@ -104,60 +114,104 @@ def url_to_path(file_url: str) -> str:
         raise FileNotFoundError(f"Chemin d'upload introuvable dans {file_url}")
 
     relative = url_path[index + 1 :].replace("/", os.sep)
+    uploads_root = os.path.normpath(os.path.join(os.getcwd(), "uploads"))
     path = os.path.normpath(os.path.join(os.getcwd(), relative))
+    if os.path.commonpath([uploads_root, path]) != uploads_root:    # block ../ escapes
+        raise FileNotFoundError(f"Chemin hors du dossier uploads : {file_url}")
     if not os.path.isfile(path):
         raise FileNotFoundError(f"PDF introuvable : {path}")
     return path
 
 
 def read_document(
-    path: str, scanned_page_engine: OcrEngine | None = None
+    path: str,
+    scanned_page_engine: OcrEngine | None = None,
+    header_ratio: float = 0.0,
+    engine: OcrEngine | None = None,
 ) -> OcrResult:
-    """Lit les pages textuelles localement et envoie uniquement les scans ├á Groq."""
-    reader = PdfReader(path)
-    pages = []
-    scanned_pages = 0
+    """Read text pages locally and send only scanned pages to the OCR engine.
+
+    Pass the ORIGINAL pdf: masking it first would remove its text layer.
+    header_ratio blanks the top of page 1 (student name) of a scanned page before it
+    leaves the server. Text pages keep their text: run anonymize_text on the result.
+    """
+    if engine is not None:
+        return engine.read(path)
     local_engine = LocalPdfEngine()
     ocr_engine = scanned_page_engine
+    min_chars = int(os.getenv("PDF_TEXT_MIN_CHARS", "10"))
 
+    if ocr_engine is None:
+        initial_result = local_engine.read(path)
+        try:
+            reader = PdfReader(path)
+            scanned_pages = [
+                (index, page)
+                for index, page in enumerate(reader.pages, start=1)
+                if len(local_engine.read_page(page)) < min_chars
+            ]
+        except (FileNotFoundError, OSError):
+            return initial_result
+        if not scanned_pages:
+            return initial_result
+        ocr_engine = GroqOcrEngine()
+    else:
+        reader = PdfReader(path)
+        scanned_pages = [
+            (index, page)
+            for index, page in enumerate(reader.pages, start=1)
+            if len(local_engine.read_page(page)) < min_chars
+        ]
+
+    pages = []
+    processed_scans = 0
     for index, page in enumerate(reader.pages, start=1):
         text = local_engine.read_page(page)
-        if not text:
-            if ocr_engine is None:
-                ocr_engine = GroqOcrEngine()
-            text = _read_scanned_page(page, ocr_engine, index)
-            scanned_pages += 1
+        if len(text) < min_chars:
+            text = _read_scanned_page(
+                page,
+                ocr_engine,
+                index,
+                header_ratio if index == 1 else 0.0,
+            )
+            processed_scans += 1
         pages.append(f"--- Page {index} ---\n\n{text}")
 
     logger.info(
-        "PDF lu : %s pages au total, %s pages trait├®es par OCR",
+        "PDF lu : %s pages au total, %s pages traitées par OCR",
         len(reader.pages),
-        scanned_pages,
+        processed_scans,
     )
     return OcrResult(text="\n\n".join(pages).strip(), page_count=len(reader.pages))
 
 
-def _read_scanned_page(page: PageObject, engine: OcrEngine, page_number: int) -> str:
+def _read_scanned_page(
+    page: PageObject, engine: OcrEngine, page_number: int, header_ratio: float = 0.0
+) -> str:
     with tempfile.TemporaryDirectory(prefix="pipeline-ocr-") as temp_dir:
         page_path = Path(temp_dir) / f"page-{page_number}.pdf"
         writer = PdfWriter()
         writer.add_page(page)
         with page_path.open("wb") as page_file:
             writer.write(page_file)
+        if header_ratio > 0:
+            page_path.write_bytes(mask_pdf_header(page_path.read_bytes(), header_ratio))
 
         result = engine.read(str(page_path))
         if result.page_count != 1:
             raise ValueError(
                 f"Le moteur OCR doit retourner une page pour la page {page_number}, "
-                f"mais en a retourn├® {result.page_count}."
+                f"mais en a retourné {result.page_count}."
             )
         return result.text.strip()
 
 
-def _transcribe_page(api_key: str, model: str, png: bytes) -> str:
+def _transcribe_page(
+    api_key: str, model: str, png: bytes, *, base_url: str | None = None
+) -> str:
     encoded = base64.b64encode(png).decode("ascii")
     client = GroqLlmClient(
-        base_url=os.getenv("LLM_BASE_URL") or "https://api.groq.com/openai/v1",
+        base_url=(base_url or os.getenv("OCR_BASE_URL") or os.getenv("LLM_BASE_URL") or DEFAULT_BASE_URL),
         api_key=api_key,
         model=model,
     )
@@ -173,12 +227,7 @@ def _transcribe_page(api_key: str, model: str, png: bytes) -> str:
                             "Réponds uniquement avec le texte, sans commentaire."
                         ),
                     },
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:image/png;base64,{encoded}"
-                        },
-                    },
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}"}},
                 ],
             }
         ],
@@ -188,7 +237,16 @@ def _transcribe_page(api_key: str, model: str, png: bytes) -> str:
 
 
 def read_document_from_url(
-    file_url: str, engine: OcrEngine | None = None
+    file_url: str,
+    engine: OcrEngine | None = None,
+    *,
+    scanned_page_engine: OcrEngine | None = None,
+    header_ratio: float = 0.0,
 ) -> OcrResult:
     """Resolve a saved upload URL, then read the local PDF."""
-    return read_document(url_to_path(file_url), engine)
+    return read_document(
+        url_to_path(file_url),
+        scanned_page_engine=scanned_page_engine,
+        header_ratio=header_ratio,
+        engine=engine,
+    )

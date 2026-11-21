@@ -3,13 +3,16 @@ import logging
 import json
 import re
 import uuid
-import requests
+import tempfile
+from pathlib import Path
 from pypdf import PdfReader
 from app.config.rq import celery
 from app.config.database import db
 from app.models.submission import Submission, GradingStatus
 from app.models.exam import Exam
 from app.pipeline.ocr import (
+    read_document,
+    RemoteOcrEngine,
     url_to_path,
 )
 from app.models.submission_section import SubmissionSection
@@ -37,6 +40,7 @@ from app.pipeline.qcm_opencv import (
     detect_pdf_marks,
     reconcile_mcq_detection,
 )
+from app.pipeline.anonymize import mask_pdf_header
 
 logger = logging.getLogger(__name__)
 MAX_PROCESSING_RETRIES = 3
@@ -326,12 +330,6 @@ def process_submission_ocr(self, submission_id):
                 f"Exam {submission.exam_id} not found for submission {submission_id}"
             )
 
-        api_key = os.getenv("MISTRAL_API_KEY")
-        if not api_key:
-            raise PermanentSubmissionProcessingError(
-                "MISTRAL_API_KEY is not configured"
-            )
-
         pdf_path = url_to_path(submission.file_url)
         with open(pdf_path, "rb") as pdf_file:
             pdf_bytes = pdf_file.read()
@@ -350,80 +348,23 @@ def process_submission_ocr(self, submission_id):
             qcm_page_results = []
         qcm_detection = combine_page_results(qcm_page_results)
         
-        logger.info("Starting OCR for submission %s with anonymized PDF", submission_id)
-        
-        # Make direct HTTP request to Mistral OCR API
-        ocr_url = "https://api.mistral.ai/v1/ocr"
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}"
-        }
-        
-        payload = {
-            "model": "mistral-ocr-latest",
-            "document": {
-                "type": "document_url",
-                "document_url": document_data_url
-            },
-            "document_annotation_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "submission_structure_schema",
-                    "schema": SUBMISSION_STRUCTURE_SCHEMA,
-                    "strict": False
-                }
-            },
-            "include_image_base64": True
-        }
-        
-        logger.info(f"Sending OCR request to Mistral API...")
-        response = requests.post(ocr_url, headers=headers, json=payload, timeout=120)
-        
-        if response.status_code != 200:
-            logger.error(f"OCR API error: {response.status_code} - {response.text}")
-            raise Exception(f"OCR API failed with status {response.status_code}")
-        
-        ocr_data = response.json()
-        logger.info(f"OCR Response received for submission {submission_id}")
-        
-        # Extract markdown content for transcript
-        markdown_content = ""
-        if "pages" in ocr_data:
-            logger.info(f"Processing {len(ocr_data['pages'])} pages")
-            for page_idx, page in enumerate(ocr_data["pages"]):
-                page_markdown = anonymize_text(
-                    page.get("markdown", ""),
-                    known_terms,
-                )
-                
-                # Replace image placeholders with base64
-                images = page.get("images", [])
-                if images:
-                    for img in images:
-                        img_name = img.get("name", "")
-                        img_base64 = img.get("image_base64", "")
-                        
-                        if img_name and img_base64:
-                            placeholder = f"![{img_name}]({img_name})"
-                            img_format = "png"
-                            if img_name.lower().endswith(('.jpg', '.jpeg')):
-                                img_format = "jpeg"
-                            elif img_name.lower().endswith('.png'):
-                                img_format = "png"
-                            
-                            base64_image = f"![{img_name}](data:image/{img_format};base64,{img_base64})"
-                            page_markdown = page_markdown.replace(placeholder, base64_image)
-                
-                markdown_content += f"--- Page {page_idx + 1} ---\n\n{page_markdown}\n\n"
-            
-            # Update page count
-            submission.page_count = len(ocr_data["pages"])
-        
-        # Save transcript
-        submission.submission_transcript = markdown_content.strip()
-        
-        # Extract structured data
-        structured_data = ocr_data.get("document_annotation")
+        logger.info("Starting remote OCR for submission %s", submission_id)
+        masked_pdf_bytes = mask_pdf_header(pdf_bytes)
+        with tempfile.TemporaryDirectory(prefix="pipeline-ocr-") as temp_dir:
+            masked_pdf_path = Path(temp_dir) / "submission-anonymized.pdf"
+            masked_pdf_path.write_bytes(masked_pdf_bytes)
+            ocr_result = read_document(
+                str(masked_pdf_path),
+                scanned_page_engine=RemoteOcrEngine(),
+            )
+
+        markdown_content = anonymize_text(
+            ocr_result.text,
+            known_terms,
+        )
+        submission.page_count = ocr_result.page_count
+        submission.submission_transcript = markdown_content
+        structured_data = None
         
         if not structured_data:
             logger.warning(
