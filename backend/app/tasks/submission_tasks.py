@@ -30,6 +30,7 @@ from app.pipeline.llm_client import (
     LlmResponseError,
 )
 from app.pipeline.grading_engine import GradingEngine
+from app.pipeline.anti_injection import detect_prompt_injection
 from app.pipeline.structuration import structure_submission_text
 from app.pipeline.qcm_opencv import (
     combine_page_results,
@@ -120,6 +121,12 @@ def grade_written_answer_with_ai(
         question_text = anonymize_text(question_text, known_terms)
         student_answer = anonymize_text(student_answer, known_terms)
         expected_answer = anonymize_text(expected_answer, known_terms)
+        if detect_prompt_injection(student_answer):
+            return (
+                None,
+                "Consigne cachée détectée dans la réponse; revue manuelle requise",
+                True,
+            )
         engine = GradingEngine(llm_client=GroqLlmClient())
         score, feedback, needs_review = engine.grade_written_answer(
             question_text=question_text,
