@@ -24,7 +24,12 @@ from app.pipeline.anonymize import (
     anonymized_pdf_data_url,
     student_terms,
 )
-from app.pipeline.llm_client import GroqLlmClient, LlmConfigurationError
+from app.pipeline.llm_client import (
+    GroqLlmClient,
+    LlmConfigurationError,
+    LlmResponseError,
+)
+from app.pipeline.structuration import structure_submission_text
 
 logger = logging.getLogger(__name__)
 MAX_PROCESSING_RETRIES = 3
@@ -430,16 +435,11 @@ def process_submission_ocr(self, submission_id):
                 submission_id,
             )
             try:
-                llm = GroqLlmClient()
-                structured_data = llm.structure_json(
+                structured_data = structure_submission_text(
                     markdown_content.strip(),
                     SUBMISSION_STRUCTURE_SCHEMA,
-                    instructions=(
-                        "Extract the student's answers and nested sub-questions "
-                        "from the exam transcription."
-                    ),
                 )
-            except LlmConfigurationError as error:
+            except (LlmConfigurationError, LlmResponseError, ValueError) as error:
                 logger.error(
                     "Cannot structure submission %s: %s",
                     submission_id,
