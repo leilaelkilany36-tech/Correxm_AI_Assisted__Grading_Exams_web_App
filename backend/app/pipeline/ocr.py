@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlparse
 
 import requests
 from pypdf import PageObject, PdfReader, PdfWriter
+from app.pipeline.llm_client import GroqLlmClient
 
 logger = logging.getLogger(__name__)
 
@@ -59,16 +60,20 @@ class LocalPdfEngine:
 
 
 class GroqOcrEngine:
-    """Transcrit un PDF scann├® avec le mod├¿le multimodal configur├® sur Groq."""
+    """Transcrit un PDF scanne avec le modele multimodal configure."""
 
     def __init__(self) -> None:
-        api_key = os.getenv("GROQ_API_KEY")
+        api_key = os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY")
         if not api_key:
             raise OcrConfigurationError(
-                "GROQ_API_KEY manquante : impossible de lire une page scann├®e."
+                "LLM_API_KEY ou GROQ_API_KEY manquante : impossible de lire une page scannee."
             )
         self.api_key: str = api_key
-        self.model = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+        self.model = (
+            os.getenv("LLM_MODEL")
+            or os.getenv("GROQ_MODEL")
+            or "qwen/qwen3-32b"
+        )
 
     def read(self, path: str) -> OcrResult:
         import pymupdf
@@ -151,68 +156,35 @@ def _read_scanned_page(page: PageObject, engine: OcrEngine, page_number: int) ->
 
 def _transcribe_page(api_key: str, model: str, png: bytes) -> str:
     encoded = base64.b64encode(png).decode("ascii")
-    response = requests.post(
-        GROQ_CHAT_URL,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": model,
-            "temperature": 0,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Transcris fid├¿lement tout le texte visible sur cette page. "
-                                "R├®ponds uniquement avec le texte, sans commentaire."
-                            ),
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:image/png;base64,{encoded}"
-                            },
-                        },
-                    ],
-                }
-            ],
-        },
-        timeout=120,
+    client = GroqLlmClient(
+        base_url=os.getenv("LLM_BASE_URL") or "https://api.groq.com/openai/v1",
+        api_key=api_key,
+        model=model,
     )
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"Groq OCR a r├®pondu {response.status_code} : {response.text}"
-        )
-
-    try:
-        content = response.json()["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError("R├®ponse Groq OCR invalide.") from exc
-    if not isinstance(content, str):
-        raise RuntimeError("R├®ponse Groq OCR invalide : texte attendu.")
+    content = client.chat(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            "Transcris fidèlement tout le texte visible sur cette page. "
+                            "Réponds uniquement avec le texte, sans commentaire."
+                        ),
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:image/png;base64,{encoded}"
+                        },
+                    },
+                ],
+            }
+        ],
+        temperature=0,
+    )
     return content.strip()
-    marker_index = url_path.find(marker)
-    if marker_index == -1:
-        raise FileNotFoundError(f"Upload path not found in {file_url}")
-
-    relative_path = url_path[marker_index + 1 :].replace("/", os.sep)
-    upload_root = os.path.abspath(os.getcwd())
-    resolved_path = os.path.abspath(os.path.join(upload_root, relative_path))
-    if os.path.commonpath((upload_root, resolved_path)) != upload_root:
-        raise FileNotFoundError(f"Upload path is outside the local uploads directory")
-    if not os.path.isfile(resolved_path):
-        raise FileNotFoundError(f"PDF not found: {resolved_path}")
-    return resolved_path
-
-
-def read_document(path: str, engine: OcrEngine | None = None) -> OcrResult:
-    """Read a local PDF using the supplied engine or the default pypdf engine."""
-    selected_engine = engine if engine is not None else LocalPdfEngine()
-    return selected_engine.read(path)
 
 
 def read_document_from_url(
