@@ -310,10 +310,15 @@ def process_submission_ocr(self, submission_id):
         )
         return
 
+    needs_transcription_validation = (
+        submission.status != GradingStatus.TRANSCRIPTION_A_VERIFIER
+    )
+
     try:
         for section in list(submission.sections):
             db.session.delete(section)
-        submission.submission_transcript = None
+        if needs_transcription_validation:
+            submission.submission_transcript = None
         submission.confidence = None
         submission.total_score = None
         submission.status = GradingStatus.PROCESSING
@@ -347,23 +352,34 @@ def process_submission_ocr(self, submission_id):
             )
             qcm_page_results = []
         qcm_detection = combine_page_results(qcm_page_results)
-        
-        logger.info("Starting remote OCR for submission %s", submission_id)
-        masked_pdf_bytes = mask_pdf_header(pdf_bytes)
-        with tempfile.TemporaryDirectory(prefix="pipeline-ocr-") as temp_dir:
-            masked_pdf_path = Path(temp_dir) / "submission-anonymized.pdf"
-            masked_pdf_path.write_bytes(masked_pdf_bytes)
-            ocr_result = read_document(
-                str(masked_pdf_path),
-                scanned_page_engine=RemoteOcrEngine(),
-            )
 
-        markdown_content = anonymize_text(
-            ocr_result.text,
-            known_terms,
-        )
-        submission.page_count = ocr_result.page_count
-        submission.submission_transcript = markdown_content
+        if needs_transcription_validation:
+            logger.info("Starting remote OCR for submission %s", submission_id)
+            masked_pdf_bytes = mask_pdf_header(pdf_bytes)
+            with tempfile.TemporaryDirectory(prefix="pipeline-ocr-") as temp_dir:
+                masked_pdf_path = Path(temp_dir) / "submission-anonymized.pdf"
+                masked_pdf_path.write_bytes(masked_pdf_bytes)
+                ocr_result = read_document(
+                    str(masked_pdf_path),
+                    scanned_page_engine=RemoteOcrEngine(),
+                )
+
+            markdown_content = anonymize_text(
+                ocr_result.text,
+                known_terms,
+            )
+            submission.page_count = ocr_result.page_count
+            submission.submission_transcript = markdown_content
+            submission.status = GradingStatus.TRANSCRIPTION_A_VERIFIER
+            db.session.commit()
+            logger.info(
+                "Submission %s is waiting for transcription validation",
+                submission_id,
+            )
+            return
+        else:
+            markdown_content = submission.submission_transcript or ""
+
         structured_data = None
         
         if not structured_data:

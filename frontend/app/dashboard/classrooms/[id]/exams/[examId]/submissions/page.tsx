@@ -64,7 +64,8 @@ export default function ExamSubmissionsPage() {
       // Poll while any submission is queued or actively processing.
       const hasProcessing = submissions.some(
         (s: any) =>
-          s.status === "PENDING_PROCESSING" || s.status === "PROCESSING"
+          s.status === "PENDING_PROCESSING" ||
+          s.status === "PROCESSING"
       );
       return hasProcessing ? 3000 : false;
     },
@@ -86,6 +87,12 @@ export default function ExamSubmissionsPage() {
         return (
           <Badge variant="secondary" className="gap-1">
             <Clock className="h-3 w-3" /> Processing
+          </Badge>
+        );
+      case "TRANSCRIPTION_A_VERIFIER":
+        return (
+          <Badge variant="warning" className="gap-1">
+            <AlertCircle className="h-3 w-3" /> Transcription à vérifier
           </Badge>
         );
       case "NEEDS_MANUAL_REVIEW":
