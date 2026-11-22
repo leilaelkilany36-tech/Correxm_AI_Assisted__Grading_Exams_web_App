@@ -154,6 +154,34 @@ class PipelineOcrTests(unittest.TestCase):
         )
         content = client_cls.return_value.chat.call_args.args[0][0]["content"]
         self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+        self.assertIn("[illisible]", content[0]["text"])
+        self.assertIn("écriture manuscrite", content[0]["text"])
+
+    def test_handwriting_preprocessing_renders_high_resolution_grayscale(self):
+        try:
+            import cv2
+            import numpy as np
+            import pymupdf
+        except ImportError as error:
+            self.skipTest(f"dépendance OCR indisponible : {error.name}")
+
+        document = pymupdf.open()
+        page = document.new_page(width=72, height=72)
+        page.insert_text((8, 36), "Réponse", fontsize=12)
+        with patch.dict(os.environ, {"OCR_RENDER_DPI": "300"}, clear=False):
+            image_bytes = ocr._prepare_handwriting_image(page)
+        document.close()
+
+        image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        self.assertEqual(image.shape, (300, 300))
+        self.assertEqual(image.dtype, np.uint8)
+
+    def test_handwriting_preprocessing_rejects_invalid_resolution(self):
+        with (
+            patch.dict(os.environ, {"OCR_RENDER_DPI": "50"}, clear=False),
+            self.assertRaisesRegex(ValueError, "OCR_RENDER_DPI"),
+        ):
+            ocr._prepare_handwriting_image(Mock())
 
 
 if __name__ == "__main__":

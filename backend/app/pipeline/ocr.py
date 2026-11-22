@@ -1,4 +1,4 @@
-"""Read PDFs locally and send only the scanned pages to a remote OCR service."""
+﻿"""Read PDFs locally and send only the scanned pages to a remote OCR service."""
 
 import base64
 import logging
@@ -88,7 +88,7 @@ class RemoteOcrEngine:
         pages = []
         try:
             for index, page in enumerate(document, start=1):
-                image = page.get_pixmap(dpi=120).tobytes("png")
+                image = _prepare_handwriting_image(page)
                 text = _transcribe_page(
                     self.api_key, self.model, image, base_url=self.base_url
                 )
@@ -100,6 +100,34 @@ class RemoteOcrEngine:
 
 class GroqOcrEngine(RemoteOcrEngine):
     """Backward-compatible name for the default remote OCR engine."""
+
+
+def _prepare_handwriting_image(page) -> bytes:
+    """Render a scanned page at high resolution and improve faint handwriting."""
+    dpi = int(os.getenv("OCR_RENDER_DPI", "300"))
+    if not 72 <= dpi <= 600:
+        raise ValueError("OCR_RENDER_DPI doit être compris entre 72 et 600.")
+    clip_limit = float(os.getenv("OCR_CONTRAST_CLIP_LIMIT", "2.0"))
+    if clip_limit <= 0:
+        raise ValueError("OCR_CONTRAST_CLIP_LIMIT doit être supérieur à zéro.")
+
+    import cv2
+    import numpy as np
+    import pymupdf
+
+    pixmap = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
+    grayscale = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(
+        pixmap.height, pixmap.width
+    )
+    contrast = cv2.createCLAHE(
+        clipLimit=clip_limit, tileGridSize=(8, 8)
+    ).apply(grayscale)
+    softened = cv2.GaussianBlur(contrast, (0, 0), sigmaX=1.0)
+    sharpened = cv2.addWeighted(contrast, 1.35, softened, -0.35, 0)
+    encoded, png = cv2.imencode(".png", sharpened)
+    if not encoded:
+        raise RuntimeError("Impossible d'encoder l'image préparée pour l'OCR.")
+    return png.tobytes()
 
 
 def url_to_path(file_url: str) -> str:
@@ -223,8 +251,11 @@ def _transcribe_page(
                     {
                         "type": "text",
                         "text": (
-                            "Transcris fidèlement tout le texte visible sur cette page. "
-                            "Réponds uniquement avec le texte, sans commentaire."
+                            "Transcris fidèlement tout le texte visible sur cette page, "
+                            "y compris l'écriture manuscrite. Ne devine pas les mots "
+                            "illisibles : remplace chaque mot ou passage impossible à lire "
+                            "par [illisible]. Respecte l'orthographe et la mise en ordre "
+                            "du texte. Réponds uniquement avec la transcription, sans commentaire."
                         ),
                     },
                     {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}"}},

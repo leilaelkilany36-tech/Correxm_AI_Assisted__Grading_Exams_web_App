@@ -95,6 +95,74 @@ def _ocr_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _ocr_model_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compare candidate OCR model outputs against the same reference texts."""
+    totals: dict[str, dict[str, int]] = {}
+    expected_models: set[str] | None = None
+
+    for case in cases:
+        predictions = case.get("model_predictions")
+        if predictions is None:
+            continue
+        if not isinstance(predictions, dict) or not predictions:
+            raise ValueError("OCR 'model_predictions' must be a non-empty object")
+        if any(not isinstance(name, str) or not name.strip() for name in predictions):
+            raise ValueError("OCR model names must be non-empty strings")
+        if any(not isinstance(value, str) for value in predictions.values()):
+            raise ValueError("OCR model predictions must be strings")
+
+        model_names = set(predictions)
+        if expected_models is None:
+            expected_models = model_names
+        elif model_names != expected_models:
+            raise ValueError(
+                "Each OCR model benchmark case must contain predictions for the same models"
+            )
+
+        reference = _require_text(case, "reference")
+        for model, prediction in predictions.items():
+            totals.setdefault(
+                model,
+                {
+                    "cases": 0,
+                    "character_errors": 0,
+                    "reference_characters": 0,
+                    "word_errors": 0,
+                    "reference_words": 0,
+                },
+            )
+            metrics = totals[model]
+            metrics["cases"] += 1
+            metrics["character_errors"] += edit_distance(reference, prediction)
+            metrics["reference_characters"] += len(reference)
+            reference_words = reference.split()
+            metrics["word_errors"] += edit_distance(reference_words, prediction.split())
+            metrics["reference_words"] += len(reference_words)
+
+    models = {
+        name: {
+            **metrics,
+            "character_error_rate": _rate(
+                metrics["character_errors"], metrics["reference_characters"]
+            ),
+            "word_error_rate": _rate(
+                metrics["word_errors"], metrics["reference_words"]
+            ),
+        }
+        for name, metrics in sorted(totals.items())
+    }
+    recommended_model = min(
+        models,
+        key=lambda name: (
+            models[name]["character_error_rate"],
+            models[name]["word_error_rate"],
+            name,
+        ),
+        default=None,
+    )
+    return {"models": models, "recommended_model": recommended_model}
+
+
 def _matching_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     correct = 0
     missed = 0
@@ -243,6 +311,7 @@ def run_benchmark(dataset: dict[str, Any], tolerance: float = 0.01) -> dict[str,
     return {
         "tolerance": tolerance,
         "ocr": _ocr_metrics(ocr_cases),
+        "ocr_model_selection": _ocr_model_metrics(ocr_cases),
         "question_matching": _matching_metrics(matching_cases),
         "grading": _grading_metrics(grading_cases, tolerance),
         "subquestion_grading": _subquestion_metrics(subquestion_cases, tolerance),
@@ -251,7 +320,7 @@ def run_benchmark(dataset: dict[str, Any], tolerance: float = 0.01) -> dict[str,
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Compute offline metrics from synthetic pipeline benchmark cases."
+        description="Compute offline metrics and compare OCR models on benchmark cases."
     )
     parser.add_argument(
         "--dataset",
