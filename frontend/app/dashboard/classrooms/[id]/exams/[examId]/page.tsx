@@ -317,7 +317,7 @@ export default function ExamDetailsPage() {
                     AI Generated Transcription
                   </CardTitle>
                   <CardDescription>
-                    Markdown output from Mistral OCR
+                    Markdown output from OCR transcription
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
