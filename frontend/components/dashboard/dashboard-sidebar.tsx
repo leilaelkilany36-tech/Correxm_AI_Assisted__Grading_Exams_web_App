@@ -44,6 +44,8 @@ import {
   GraduationCap,
   ChevronsUpDownIcon,
   Users,
+  FileText,
+  BarChart3,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -83,6 +85,16 @@ const navItems: NavItem[] = [
     title: "Classrooms",
     url: "/dashboard/classrooms",
     icon: <GraduationCap />,
+  },
+    {
+    title: "Exams",
+    url: "/dashboard/exams",
+    icon: <FileText />,
+  },
+  {
+    title: "Grades",
+    url: "/dashboard/grades",
+    icon: <BarChart3 />,
   },
 ];
 
