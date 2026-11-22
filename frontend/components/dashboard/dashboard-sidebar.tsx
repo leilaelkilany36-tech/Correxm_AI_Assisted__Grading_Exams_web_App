@@ -41,11 +41,7 @@ import {
 } from "@/components/ui/sidebar";
 import {
   LayoutDashboard,
-  FileText,
-  ClipboardCheck,
   GraduationCap,
-  BarChart3,
-  Settings2Icon,
   ChevronsUpDownIcon,
   Users,
 } from "lucide-react";
@@ -87,28 +83,6 @@ const navItems: NavItem[] = [
     title: "Classrooms",
     url: "/dashboard/classrooms",
     icon: <GraduationCap />,
-  },
-  {
-    title: "Exams",
-    url: "/dashboard/exams",
-    icon: <FileText />,
-  },
-  {
-    title: "Review Queue",
-    url: "/dashboard/review",
-    icon: <ClipboardCheck />,
-    roles: ["teacher", "admin"],
-  },
-  {
-    title: "Grades",
-    url: "/dashboard/grades",
-    icon: <BarChart3 />,
-  },
-  {
-    title: "Settings",
-    url: "/dashboard/settings",
-    icon: <Settings2Icon />,
-    roles: ["teacher", "admin"],
   },
 ];
 
