@@ -97,6 +97,12 @@ class RemoteOcrEngine:
             document.close()
         return OcrResult(text="\n\n".join(pages).strip(), page_count=len(pages))
 
+    def read_twice(self, path: str) -> tuple[OcrResult, OcrResult]:
+        """Read a scanned document twice for an independent confidence check."""
+        first = self.read(path)
+        second = self.read(path)
+        return first, second
+
 
 class GroqOcrEngine(RemoteOcrEngine):
     """Backward-compatible name for the default remote OCR engine."""
@@ -211,6 +217,26 @@ def read_document(
         processed_scans,
     )
     return OcrResult(text="\n\n".join(pages).strip(), page_count=len(reader.pages))
+
+
+def read_document_twice(
+    path: str,
+    *,
+    scanned_page_engine: OcrEngine,
+    header_ratio: float = 0.0,
+) -> tuple[OcrResult, OcrResult]:
+    """Read a document twice with the same OCR engine for confidence scoring."""
+    first = read_document(
+        path,
+        scanned_page_engine=scanned_page_engine,
+        header_ratio=header_ratio,
+    )
+    second = read_document(
+        path,
+        scanned_page_engine=scanned_page_engine,
+        header_ratio=header_ratio,
+    )
+    return first, second
 
 
 def _read_scanned_page(

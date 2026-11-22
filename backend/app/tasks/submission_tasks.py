@@ -12,8 +12,14 @@ from app.models.submission import Submission, GradingStatus
 from app.models.exam import Exam
 from app.pipeline.ocr import (
     read_document,
+    read_document_twice,
     RemoteOcrEngine,
     url_to_path,
+)
+from app.pipeline.confidence import (
+    average_similarity,
+    combined_confidence,
+    should_require_review,
 )
 from app.models.submission_section import SubmissionSection
 from app.models.submission_question import SubmissionQuestion
@@ -313,6 +319,7 @@ def process_submission_ocr(self, submission_id):
     needs_transcription_validation = (
         submission.status != GradingStatus.TRANSCRIPTION_A_VERIFIER
     )
+    ocr_similarity = submission.confidence if submission.confidence is not None else 1.0
 
     try:
         for section in list(submission.sections):
@@ -359,16 +366,20 @@ def process_submission_ocr(self, submission_id):
             with tempfile.TemporaryDirectory(prefix="pipeline-ocr-") as temp_dir:
                 masked_pdf_path = Path(temp_dir) / "submission-anonymized.pdf"
                 masked_pdf_path.write_bytes(masked_pdf_bytes)
-                ocr_result = read_document(
+                first_ocr, second_ocr = read_document_twice(
                     str(masked_pdf_path),
                     scanned_page_engine=RemoteOcrEngine(),
                 )
 
             markdown_content = anonymize_text(
-                ocr_result.text,
+                first_ocr.text,
                 known_terms,
             )
-            submission.page_count = ocr_result.page_count
+            ocr_similarity = average_similarity(
+                [first_ocr.text, second_ocr.text]
+            )
+            submission.confidence = ocr_similarity
+            submission.page_count = first_ocr.page_count
             submission.submission_transcript = markdown_content
             submission.status = GradingStatus.TRANSCRIPTION_A_VERIFIER
             db.session.commit()
@@ -467,6 +478,8 @@ def process_submission_ocr(self, submission_id):
         total_score = 0.0
         questions_processed = 0
         questions_graded = 0
+        structured_question_count = 0
+        matched_question_count = 0
         grading_needs_manual_review = False
         qcm_needs_manual_review = False
         
@@ -482,6 +495,7 @@ def process_submission_ocr(self, submission_id):
             logger.info(f"Created section: '{section.title}' ({section.type})")
             
             for question_idx, question_data in enumerate(section_data.get('questions', [])):
+                structured_question_count += 1
                 question_number = question_data.get('questionNumber') or ""
                 student_answer = question_data.get('studentAnswer')
                 is_answered = question_data.get('isAnswered', False)
@@ -504,6 +518,7 @@ def process_submission_ocr(self, submission_id):
                     question_data.get('questionText'),
                 )
                 if exam_question:
+                    matched_question_count += 1
                     question.exam_question_id = exam_question.id
                     logger.info(f"  Matched question {question_number} to exam question")
                     subquestion_matcher = QuestionMatcher(
@@ -694,10 +709,24 @@ def process_submission_ocr(self, submission_id):
             max_possible_points,
             exam.total_score,
         )
-        submission.confidence = questions_graded / questions_processed if questions_processed > 0 else 0.0
+        grading_consistent = (
+            questions_processed > 0
+            and questions_graded == questions_processed
+        )
+        submission.confidence = combined_confidence(
+            ocr_similarity=ocr_similarity,
+            structured_question_count=structured_question_count,
+            matched_question_count=matched_question_count,
+            grading_passes_consistent=grading_consistent,
+        )
+        low_confidence = should_require_review(submission.confidence)
         
         # Determine status based on how many were auto-graded
-        if qcm_needs_manual_review or grading_needs_manual_review:
+        if (
+            qcm_needs_manual_review
+            or grading_needs_manual_review
+            or low_confidence
+        ):
             submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
         elif questions_processed > 0 and questions_graded == questions_processed:
             submission.status = GradingStatus.GRADED
