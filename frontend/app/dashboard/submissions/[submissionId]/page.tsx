@@ -1,7 +1,8 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -33,11 +34,14 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 
 export default function SubmissionDetailPage() {
   const params = useParams();
   const router = useRouter();
   const submissionId = params.submissionId as string;
+  const queryClient = useQueryClient();
+  const [editedTranscript, setEditedTranscript] = useState("");
 
   const {
     data: submissionResponse,
@@ -61,6 +65,21 @@ export default function SubmissionDetailPage() {
   });
 
   const submission = submissionResponse?.data;
+  const validationMutation = useMutation({
+    mutationFn: () => api.submissions.validateTranscription(
+      submissionId,
+      editedTranscript,
+    ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["submission", submissionId] });
+    },
+  });
+
+  useEffect(() => {
+    if (submission?.status === "TRANSCRIPTION_A_VERIFIER") {
+      setEditedTranscript(submission.submissionTranscript ?? "");
+    }
+  }, [submission?.status, submission?.submissionTranscript]);
 
   if (isLoading) {
     return (
@@ -107,6 +126,8 @@ export default function SubmissionDetailPage() {
       case "PENDING_PROCESSING":
       case "PROCESSING":
         return <Badge variant="secondary">Processing</Badge>;
+      case "TRANSCRIPTION_A_VERIFIER":
+        return <Badge variant="warning">Transcription à vérifier</Badge>;
       case "NEEDS_MANUAL_REVIEW":
         return <Badge variant="warning">Needs Review</Badge>;
       case "FAILED":
@@ -157,6 +178,39 @@ export default function SubmissionDetailPage() {
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Main Content - Answers */}
         <div className="lg:col-span-2 space-y-6">
+          {submission.status === "TRANSCRIPTION_A_VERIFIER" && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Transcription à vérifier</CardTitle>
+                <CardDescription>
+                  Corrigez le texte OCR avant de lancer la structuration et la notation.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <Textarea
+                  value={editedTranscript}
+                  onChange={(event) => setEditedTranscript(event.target.value)}
+                  className="min-h-64"
+                />
+                {validationMutation.isError && (
+                  <p className="text-sm text-destructive">
+                    La validation de la transcription a échoué.
+                  </p>
+                )}
+                <Button
+                  onClick={() => validationMutation.mutate()}
+                  disabled={
+                    validationMutation.isPending ||
+                    editedTranscript.trim().length === 0
+                  }
+                >
+                  {validationMutation.isPending
+                    ? "Validation..."
+                    : "Valider et lancer la notation"}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
           <Tabs defaultValue="answers" className="w-full">
             <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="answers">Answers & Feedback</TabsTrigger>

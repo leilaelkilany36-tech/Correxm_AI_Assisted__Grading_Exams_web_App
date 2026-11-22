@@ -4,8 +4,65 @@ from app.services.submission_service import SubmissionService
 from app.utils.helpers import validate_pdf
 from app.utils.helpers import internal_error
 from flask import Blueprint, request, jsonify, g
+from app.config.database import db
 
 submissions_bp = Blueprint("submissions", __name__, url_prefix="/api/submissions")
+
+
+@submissions_bp.route("/<submission_id>/transcription/validate", methods=["POST"])
+@require_auth
+def validate_submission_transcription(current_user, submission_id):
+    """Validate a transcription and enqueue the remaining grading work."""
+    from app.models.submission import Submission, GradingStatus
+
+    submission = Submission.query.get(submission_id)
+    if not submission:
+        return jsonify({"success": False, "error": "Submission not found"}), 404
+
+    role = current_user.get("role")
+    is_teacher_owner = (
+        role == "teacher"
+        and submission.exam is not None
+        and submission.exam.classroom is not None
+        and submission.exam.classroom.instructor_id == current_user.get("id")
+    )
+    if role != "admin" and not is_teacher_owner:
+        return jsonify({"success": False, "error": "Access denied"}), 403
+
+    if submission.status != GradingStatus.TRANSCRIPTION_A_VERIFIER:
+        return (
+            jsonify(
+                {
+                    "success": False,
+                    "error": "Submission transcription is not waiting for validation",
+                }
+            ),
+            409,
+        )
+
+    data = request.get_json(silent=True) or {}
+    if "transcript" in data:
+        transcript = data["transcript"]
+        if not isinstance(transcript, str):
+            return (
+                jsonify({"success": False, "error": "Transcript must be text"}),
+                400,
+            )
+        submission.submission_transcript = transcript
+
+    if not submission.submission_transcript or not submission.submission_transcript.strip():
+        return (
+            jsonify({"success": False, "error": "Transcript cannot be empty"}),
+            400,
+        )
+
+    submission.status = GradingStatus.PROCESSING
+    db.session.commit()
+
+    from app.tasks.submission_tasks import process_submission_ocr
+
+    process_submission_ocr.delay(submission.id)
+    return jsonify({"success": True, "data": submission.to_dict(include_structure=True)})
 
 
 @submissions_bp.route("/", methods=["POST"])

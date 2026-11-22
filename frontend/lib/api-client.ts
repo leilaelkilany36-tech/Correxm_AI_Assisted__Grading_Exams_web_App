@@ -192,6 +192,7 @@ export interface Submission {
   status:
     | "PENDING_PROCESSING"
     | "PROCESSING"
+    | "TRANSCRIPTION_A_VERIFIER"
     | "NEEDS_MANUAL_REVIEW"
     | "FAILED"
     | "GRADED"
@@ -543,6 +544,17 @@ export const api = {
     getById: async (submissionId: string) => {
       const response = await apiClient.get<ApiResponse<Submission>>(
         `/api/submissions/${submissionId}`,
+      );
+      return response.data;
+    },
+
+    validateTranscription: async (
+      submissionId: string,
+      transcript?: string,
+    ) => {
+      const response = await apiClient.post<ApiResponse<Submission>>(
+        `/api/submissions/${submissionId}/transcription/validate`,
+        transcript === undefined ? {} : { transcript },
       );
       return response.data;
     },
