@@ -35,3 +35,27 @@ modèle. Reportez le modèle recommandé dans `OCR_MODEL`. Le rapport actuel est
 calculé hors ligne à partir des transcriptions enregistrées : il ne contacte
 pas les fournisseurs OCR et ne peut pas recommander un modèle tant qu'aucune
 prédiction de modèle n'a été ajoutée aux cas.
+
+## Évaluation finale actuelle
+
+Exécution du jeu synthétique livré avec le dépôt, avec une tolérance de score
+de `0.01` :
+
+| Mesure | Résultat |
+| --- | ---: |
+| OCR — CER (3 cas) | 11,49 % |
+| OCR — WER (3 cas) | 21,43 % |
+| Sélection de modèle OCR | aucune prédiction de modèle, aucun modèle recommandé |
+| Appariement (3 cas) | 2/3 corrects (66,67 %), 1 non apparié |
+| Notation (3 cas) | erreur absolue moyenne de 0,25 point, 1/3 dans la tolérance, 1 note hors limites |
+| Agrégation des sous-questions (2 cas) | 2/2 corrects |
+
+Ces chiffres décrivent uniquement les fixtures synthétiques : le CER/WER et
+les notes prédites sont des valeurs saisies dans le jeu, pas des sorties
+mesurées d'appels OCR ou du moteur de notation. L'appariement et l'agrégation
+des sous-questions exécutent leurs fonctions réelles. Avec trois cas maximum
+par composant, ces résultats ne démontrent pas la généralisation; l'appariement
+et la notation montrent en outre des cas à corriger. Avant un déploiement
+généralisé, il faut un jeu représentatif de copies anonymisées avec transcriptions
+et notes de référence vérifiées, ainsi que les prédictions réelles de chaque
+modèle OCR comparé.

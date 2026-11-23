@@ -18,7 +18,6 @@ dependencies = [
     "pymupdf>=1.24.0",
     "opencv-python-headless>=4.10.0",
     "numpy>=2.0.0",
-    "mistralai>=1.10.0",
     "pyjwt>=2.8.0",
     "cryptography>=42.0.0",
 ]
