@@ -1,5 +1,5 @@
 "use client";
-
+import type { Route } from "next";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { api } from "@/lib/api-client";
@@ -248,7 +248,7 @@ export default function DashboardPage() {
                 {activities.slice(0, 8).map((activity) => (
                   <Link
                     key={activity.id}
-                    href={activity.link}
+                    href={activity.link as Route}
                     className="flex items-start gap-3 rounded-lg border p-3 hover:bg-muted/50 transition-colors"
                   >
                     <div className="mt-0.5">{getActivityIcon(activity.type)}</div>
