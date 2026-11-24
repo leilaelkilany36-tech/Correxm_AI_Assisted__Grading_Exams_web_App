@@ -7,6 +7,7 @@ from app.models.exam import Exam
 import csv
 import io
 from flask import Response
+from app.utils.export import build_results_rows, build_results_xlsx  # AJOUT
 
 exams_bp = Blueprint("exams", __name__, url_prefix="/api/exams")
 
@@ -216,5 +217,32 @@ def export_exam_results(current_user, exam_id):
     response = Response(content, mimetype="text/csv")
     response.headers["Content-Disposition"] = (
         f'attachment; filename="resultats_{exam_id}.csv"'
+    )
+    return response
+
+
+# AJOUT : export Excel natif
+@exams_bp.route("/<exam_id>/export.xlsx", methods=["GET"])
+@require_auth
+def export_exam_results_xlsx(current_user, exam_id):
+    """Export Excel natif (.xlsx) des resultats (admin ou enseignant proprietaire)."""
+    exam = Exam.query.get(exam_id)
+    if not exam:
+        return jsonify({"success": False, "error": "Exam not found"}), 404
+
+    if not _is_admin(current_user) and not _is_classroom_teacher(
+        current_user, exam.classroom
+    ):
+        return jsonify({"success": False, "error": "Access denied"}), 403
+
+    submissions = ExamService.get_exam_submissions(exam_id)
+    rows = build_results_rows(exam.total_score, submissions)
+    content = build_results_xlsx(rows)
+    response = Response(
+        content,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="resultats_{exam_id}.xlsx"'
     )
     return response
