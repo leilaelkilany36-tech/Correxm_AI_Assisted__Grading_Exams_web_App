@@ -178,7 +178,7 @@ export function ClassroomStudentImportDialog({
               <CheckCircle2 className="h-4 w-4 text-primary" />
               <AlertTitle>File ready</AlertTitle>
               <AlertDescription>
-                Click "Import Students" to process the file.
+                Click &quot;Import Students&quot; to process the file.
               </AlertDescription>
             </Alert>
           )}
