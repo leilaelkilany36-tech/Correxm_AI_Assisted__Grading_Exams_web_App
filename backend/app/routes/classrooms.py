@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify, request
 from app.services.classroom_service import ClassroomService
 from app.utils.auth import require_auth, require_role
 from app.utils.helpers import internal_error
+from app.extensions import limit_imports
 
 classrooms_bp = Blueprint("classrooms", __name__, url_prefix="/api/classrooms")
 
@@ -172,6 +173,7 @@ def unenroll_student(current_user, classroom_id, student_id):
 
 
 @classrooms_bp.route("/<classroom_id>/students/import", methods=["POST"])
+@limit_imports
 @require_auth
 def bulk_enroll_students(current_user, classroom_id):
     """Bulk enroll students from a CSV file"""

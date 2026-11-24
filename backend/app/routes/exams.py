@@ -8,6 +8,7 @@ import csv
 import io
 from flask import Response
 from app.utils.export import build_results_rows, build_results_xlsx  # AJOUT
+from app.extensions import limit_uploads
 
 exams_bp = Blueprint("exams", __name__, url_prefix="/api/exams")
 
@@ -30,6 +31,7 @@ def _is_enrolled(user, classroom_id):
 
 
 @exams_bp.route("/", methods=["POST"])
+@limit_uploads
 @require_auth
 def create_exam(current_user):
     """Create a new exam (admin ou enseignant proprietaire de la classe)."""
