@@ -1,4 +1,4 @@
-name: CI frontend
+name: CI
 
 on:
   push:
@@ -41,3 +41,28 @@ jobs:
 
       - name: Build
         run: bun run build
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Valeurs factices : les tests ne doivent utiliser ni vraie base ni vraie clé
+      DATABASE_URL: postgresql://postgres:pass@localhost:5432/exam
+      BETTER_AUTH_SECRET: ci-secret-factice-32-caracteres-minimum
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Installer les dépendances
+        run: uv sync --frozen
+
+      - name: Tests
+        run: uv run pytest -q
+        
