@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify, request
 from app.services.user_service import UserService
 from app.utils.auth import require_role, require_auth
 from app.utils.helpers import internal_error
+from app.extensions import limit_imports
 
 users_bp = Blueprint("users", __name__, url_prefix="/api/users")
 
@@ -75,7 +76,8 @@ def create_user(current_user):
 
 
 @users_bp.route("/bulk", methods=["POST"])
-@require_role("admin")
+@limit_imports
+@require_auth
 def bulk_import_users(current_user):
     """
     Bulk import users from a CSV file or JSON list (Admin only)
