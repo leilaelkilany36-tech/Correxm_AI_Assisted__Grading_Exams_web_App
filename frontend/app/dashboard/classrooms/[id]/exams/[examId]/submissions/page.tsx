@@ -7,13 +7,10 @@ import {
   Search,
   Filter,
   Download,
-  MoreHorizontal,
   CheckCircle2,
   Clock,
   AlertCircle,
   FileText,
-  ExternalLink,
-  Trash2,
   MoreVertical,
 } from "lucide-react";
 import Link from "next/link";
@@ -35,8 +32,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
