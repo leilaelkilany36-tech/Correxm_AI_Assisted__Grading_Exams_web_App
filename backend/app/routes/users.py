@@ -1,7 +1,9 @@
+from app.utils.audit import log_action
 from flask import Blueprint, jsonify, request
 from app.services.user_service import UserService
 from app.utils.auth import require_role, require_auth
 from app.utils.helpers import internal_error
+from app.extensions import limit_imports
 
 users_bp = Blueprint("users", __name__, url_prefix="/api/users")
 
@@ -56,6 +58,7 @@ def create_user(current_user):
         user = UserService.create_user(
             name=name, email=email, password=password, role=role
         )
+        log_action(current_user, "user.create", "user", user.get("id"), {"role": role})
 
         return (
             jsonify(
@@ -75,7 +78,8 @@ def create_user(current_user):
 
 
 @users_bp.route("/bulk", methods=["POST"])
-@require_role("admin")
+@limit_imports
+@require_auth
 def bulk_import_users(current_user):
     """
     Bulk import users from a CSV file or JSON list (Admin only)
@@ -115,6 +119,13 @@ def bulk_import_users(current_user):
 
         # Bulk create users
         results = UserService.bulk_create_users(users_data)
+        log_action(
+            current_user,
+            "user.bulk_import",
+            "user",
+            None,
+            {"success": results["success"], "failed": results["failed"]},
+        )
 
         return (
             jsonify(

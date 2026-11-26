@@ -4,6 +4,7 @@ from flask_cors import CORS
 from app.config.database import db
 from app.routes import register_blueprints
 from app.utils.auth import get_current_user
+from app.extensions import limiter, rate_limit_exceeded
 from flask import Flask, send_from_directory, request, jsonify, g
 
 
@@ -66,7 +67,10 @@ def create_app(config_name="development"):
             return jsonify({"success": False, "error": "Authentication required"}), 401
         g.current_user = user
         return None
-
+    # Limitation de debit : initialisee APRES protect_api, pour que l'utilisateur
+    # authentifie (g.current_user) serve de cle ; sinon l'adresse IP est utilisee.
+    limiter.init_app(app)
+    app.register_error_handler(429, rate_limit_exceeded)
     # S6 : requete trop volumineuse
     @app.errorhandler(413)
     def too_large(_err):

@@ -1,3 +1,4 @@
+from app.utils.audit import log_action
 from flask import Blueprint, request, jsonify
 from app.services.exam_service import ExamService
 from app.utils.helpers import validate_pdf, internal_error
@@ -7,6 +8,8 @@ from app.models.exam import Exam
 import csv
 import io
 from flask import Response
+from app.utils.export import build_results_rows, build_results_xlsx  # AJOUT
+from app.extensions import limit_uploads
 
 exams_bp = Blueprint("exams", __name__, url_prefix="/api/exams")
 
@@ -29,6 +32,7 @@ def _is_enrolled(user, classroom_id):
 
 
 @exams_bp.route("/", methods=["POST"])
+@limit_uploads
 @require_auth
 def create_exam(current_user):
     """Create a new exam (admin ou enseignant proprietaire de la classe)."""
@@ -114,7 +118,9 @@ def delete_exam(current_user, exam_id):
     ):
         return jsonify({"success": False, "error": "Access denied"}), 403
 
+    title = exam.title
     ExamService.delete_exam(exam_id)
+    log_action(current_user, "exam.delete", "exam", exam_id, {"title": title})
     return jsonify({"success": True, "message": "Exam deleted successfully"})
 
 
@@ -212,9 +218,38 @@ def export_exam_results(current_user, exam_id):
             ]
         )
 
+    log_action(current_user, "export.csv", "exam", exam_id, {"rows": len(submissions)})
     content = "\ufeff" + output.getvalue()  # BOM UTF-8 pour Excel
     response = Response(content, mimetype="text/csv")
     response.headers["Content-Disposition"] = (
         f'attachment; filename="resultats_{exam_id}.csv"'
+    )
+    return response
+
+
+# AJOUT : export Excel natif
+@exams_bp.route("/<exam_id>/export.xlsx", methods=["GET"])
+@require_auth
+def export_exam_results_xlsx(current_user, exam_id):
+    """Export Excel natif (.xlsx) des resultats (admin ou enseignant proprietaire)."""
+    exam = Exam.query.get(exam_id)
+    if not exam:
+        return jsonify({"success": False, "error": "Exam not found"}), 404
+
+    if not _is_admin(current_user) and not _is_classroom_teacher(
+        current_user, exam.classroom
+    ):
+        return jsonify({"success": False, "error": "Access denied"}), 403
+
+    submissions = ExamService.get_exam_submissions(exam_id)
+    rows = build_results_rows(exam.total_score, submissions)
+    log_action(current_user, "export.xlsx", "exam", exam_id, {"rows": len(rows)})
+    content = build_results_xlsx(rows)
+    response = Response(
+        content,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="resultats_{exam_id}.xlsx"'
     )
     return response

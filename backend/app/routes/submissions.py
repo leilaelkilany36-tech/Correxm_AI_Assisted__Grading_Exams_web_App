@@ -1,3 +1,4 @@
+from app.utils.audit import log_action
 from flask import Blueprint, request, jsonify
 from app.utils.auth import require_auth
 from app.services.submission_service import SubmissionService
@@ -5,7 +6,7 @@ from app.utils.helpers import validate_pdf
 from app.utils.helpers import internal_error
 from flask import Blueprint, request, jsonify, g
 from app.config.database import db
-
+from app.extensions import limit_uploads
 submissions_bp = Blueprint("submissions", __name__, url_prefix="/api/submissions")
 
 
@@ -66,6 +67,8 @@ def validate_submission_transcription(current_user, submission_id):
 
 
 @submissions_bp.route("/", methods=["POST"])
+@limit_uploads
+@require_auth
 def create_submission():
     """Upload a new submission"""
     # Handle form data
@@ -165,8 +168,11 @@ def delete_submission(current_user, submission_id):
     if role != "admin" and not is_teacher_owner:
         return jsonify({"success": False, "error": "Access denied"}), 403
 
+    details = {"examId": submission.exam_id, "studentId": submission.student_id}
     success = SubmissionService.delete_submission(submission_id)
     if not success:
         return jsonify({"success": False, "error": "Submission not found"}), 404
+
+    log_action(current_user, "submission.delete", "submission", submission_id, details)
 
     return jsonify({"success": True, "message": "Submission deleted successfully"})
