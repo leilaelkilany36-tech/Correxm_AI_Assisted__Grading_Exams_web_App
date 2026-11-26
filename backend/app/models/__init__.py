@@ -9,6 +9,7 @@ from app.models.question import Question, QuestionType
 from app.models.submission import Submission, GradingStatus
 from app.models.submission_section import SubmissionSection
 from app.models.submission_question import SubmissionQuestion
+from app.models.audit_log import AuditLog
 
 __all__ = [
     'User', 'Role',
