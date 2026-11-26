@@ -1,3 +1,4 @@
+from app.utils.audit import log_action
 from flask import Blueprint, request, jsonify
 from app.services.exam_service import ExamService
 from app.utils.helpers import validate_pdf, internal_error
@@ -117,7 +118,9 @@ def delete_exam(current_user, exam_id):
     ):
         return jsonify({"success": False, "error": "Access denied"}), 403
 
+    title = exam.title
     ExamService.delete_exam(exam_id)
+    log_action(current_user, "exam.delete", "exam", exam_id, {"title": title})
     return jsonify({"success": True, "message": "Exam deleted successfully"})
 
 
@@ -215,6 +218,7 @@ def export_exam_results(current_user, exam_id):
             ]
         )
 
+    log_action(current_user, "export.csv", "exam", exam_id, {"rows": len(submissions)})
     content = "\ufeff" + output.getvalue()  # BOM UTF-8 pour Excel
     response = Response(content, mimetype="text/csv")
     response.headers["Content-Disposition"] = (
@@ -239,6 +243,7 @@ def export_exam_results_xlsx(current_user, exam_id):
 
     submissions = ExamService.get_exam_submissions(exam_id)
     rows = build_results_rows(exam.total_score, submissions)
+    log_action(current_user, "export.xlsx", "exam", exam_id, {"rows": len(rows)})
     content = build_results_xlsx(rows)
     response = Response(
         content,

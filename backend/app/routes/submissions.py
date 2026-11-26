@@ -1,3 +1,4 @@
+from app.utils.audit import log_action
 from flask import Blueprint, request, jsonify
 from app.utils.auth import require_auth
 from app.services.submission_service import SubmissionService
@@ -167,8 +168,11 @@ def delete_submission(current_user, submission_id):
     if role != "admin" and not is_teacher_owner:
         return jsonify({"success": False, "error": "Access denied"}), 403
 
+    details = {"examId": submission.exam_id, "studentId": submission.student_id}
     success = SubmissionService.delete_submission(submission_id)
     if not success:
         return jsonify({"success": False, "error": "Submission not found"}), 404
+
+    log_action(current_user, "submission.delete", "submission", submission_id, details)
 
     return jsonify({"success": True, "message": "Submission deleted successfully"})
