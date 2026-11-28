@@ -377,7 +377,7 @@ export default function SubmissionDetailPage() {
                         No submission file available
                       </p>
                       <p className="text-sm text-muted-foreground mt-2">
-                        The student's exam sheet could not be found
+                        The student&apos;s exam sheet could not be found
                       </p>
                     </div>
                   )}

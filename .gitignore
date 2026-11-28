@@ -9,3 +9,5 @@
 *.sql
 !backend/migrations/*.sql
 *.tsbuildinfo
+frontend/package-lock.json
+frontend/package-lock.old.json

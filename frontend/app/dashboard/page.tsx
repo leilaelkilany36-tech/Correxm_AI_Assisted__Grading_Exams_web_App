@@ -1,5 +1,5 @@
 "use client";
-
+import type { Route } from "next";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { api } from "@/lib/api-client";
@@ -13,7 +13,6 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   BookOpen,
-  ClipboardCheck,
   Users,
   FileText,
   TrendingUp,
@@ -23,7 +22,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { formatDistanceToNow } from "date-fns";
 
 export default function DashboardPage() {
@@ -81,7 +79,7 @@ export default function DashboardPage() {
           Welcome back, {session?.user?.name || "User"}!
         </h1>
         <p className="text-muted-foreground">
-          Here's what's happening with your {userRole === "teacher" ? "classes" : "courses"} today.
+          Here&apos;s what&apos;s happening with your {userRole === "teacher" ? "classes" : "courses"} today.
         </p>
       </div>
 
@@ -248,7 +246,7 @@ export default function DashboardPage() {
                 {activities.slice(0, 8).map((activity) => (
                   <Link
                     key={activity.id}
-                    href={activity.link}
+                    href={activity.link as Route}
                     className="flex items-start gap-3 rounded-lg border p-3 hover:bg-muted/50 transition-colors"
                   >
                     <div className="mt-0.5">{getActivityIcon(activity.type)}</div>

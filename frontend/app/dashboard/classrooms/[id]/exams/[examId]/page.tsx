@@ -106,7 +106,7 @@ export default function ExamDetailsPage() {
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>Error</AlertTitle>
           <AlertDescription>
-            Failed to load exam details. It might have been deleted or you don't
+            Failed to load exam details. It might have been deleted or you don&apos;t
             have permission to view it.
           </AlertDescription>
         </Alert>
@@ -222,7 +222,7 @@ export default function ExamDetailsPage() {
                         </EmptyMedia>
                         <EmptyTitle>No PDF available</EmptyTitle>
                         <EmptyDescription>
-                          This exam doesn't have an associated PDF document.
+                          This exam doesn&apos;t have an associated PDF document.
                         </EmptyDescription>
                       </EmptyHeader>
                     </Empty>

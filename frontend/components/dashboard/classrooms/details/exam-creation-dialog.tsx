@@ -125,7 +125,7 @@ export function ExamCreationDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      {/* @ts-ignore */}
+            {/* @ts-expect-error base-ui attend un ReactElement, mais trigger est typé ReactNode */}
       <DialogTrigger render={trigger || <Button size="sm" className="gap-2" />}>
         {!trigger && (
           <>
@@ -211,8 +211,7 @@ export function ExamCreationDialog({
                         id="total-score"
                         type="number"
                         {...field}
-                        // @ts-ignore
-                        value={field.value ?? ""}
+                          value={(field.value as string | number | undefined) ?? ""}
                       />
                       {fieldState.invalid && (
                         <FieldError errors={[fieldState.error]} />
