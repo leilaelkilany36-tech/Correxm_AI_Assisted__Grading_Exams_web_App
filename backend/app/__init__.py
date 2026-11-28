@@ -13,7 +13,7 @@ def create_app(config_name="development"):
     app = Flask(__name__)
     app.config.from_object(f"app.config.settings.{config_name.capitalize()}Config")
 
-    # S9 : refuser de demarrer avec le secret par defaut hors developpement
+    # S9: refuse to start with the default secret outside development
     if (
         os.getenv("FLASK_ENV", "development") != "development"
         and app.config.get("SECRET_KEY") == "dev-secret-key-change-in-production"
@@ -55,7 +55,7 @@ def create_app(config_name="development"):
     # with app.app_context():
     #     db.create_all()
 
-    # S2 : authentification obligatoire sur toutes les routes /api/*
+    # S2: authentication is required for all /api/* routes
     @app.before_request
     def protect_api():
         if not request.path.startswith("/api/"):
@@ -67,11 +67,11 @@ def create_app(config_name="development"):
             return jsonify({"success": False, "error": "Authentication required"}), 401
         g.current_user = user
         return None
-    # Limitation de debit : initialisee APRES protect_api, pour que l'utilisateur
-    # authentifie (g.current_user) serve de cle ; sinon l'adresse IP est utilisee.
+    # Initialize rate limiting after protect_api so the authenticated user
+    # (g.current_user) is used as the key; otherwise, the IP address is used.
     limiter.init_app(app)
     app.register_error_handler(429, rate_limit_exceeded)
-    # S6 : requete trop volumineuse
+    # S6: request body is too large
     @app.errorhandler(413)
     def too_large(_err):
         return (

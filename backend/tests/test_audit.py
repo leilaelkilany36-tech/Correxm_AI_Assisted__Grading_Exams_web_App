@@ -1,4 +1,4 @@
-﻿"""Journal d'audit (limite n°2 de la section 6 du rapport, defaut C2 de l'audit).
+"""Journal d'audit (limite n°2 de la section 6 du rapport, defaut C2 de l'audit).
 
 Base SQLite en memoire : aucun PostgreSQL requis. Les jetons sont simules :
 "Bearer admin" => l'administrateur.
@@ -27,7 +27,7 @@ USERS = {
 @pytest.fixture()
 def app(monkeypatch):
     monkeypatch.setattr(TestingConfig, "SQLALCHEMY_DATABASE_URI", "sqlite://")
-    monkeypatch.setattr(db, "_engine_options", {})  # client_encoding : PostgreSQL seulement
+    monkeypatch.setattr(db, "_engine_options", {})  # PostgreSQL only
 
     def fake_verify(token):
         if token in USERS:
@@ -74,7 +74,7 @@ def _actions(client):
 
 
 # --------------------------------------------------------------------------
-# Lecture du journal : administrateur seulement
+# Read the audit log: admins only
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("who,expected", [("admin", 200), ("t1", 403), ("s1", 403)])
 def test_only_admin_can_read_the_audit_log(client, who, expected):
@@ -86,7 +86,7 @@ def test_audit_log_requires_authentication(client):
 
 
 # --------------------------------------------------------------------------
-# Actions journalisees
+# Audit log actions
 # --------------------------------------------------------------------------
 def test_exam_delete_is_logged(client):
     assert client.delete("/api/exams/e1", headers=_h("admin")).status_code == 200
@@ -173,16 +173,16 @@ def test_reading_the_audit_log_is_not_logged(client):
 
 
 # --------------------------------------------------------------------------
-# Robustesse
+# Resilience
 # --------------------------------------------------------------------------
 def test_audit_failure_never_breaks_the_request(client):
     with patch("app.utils.audit.AuditLog", side_effect=RuntimeError("table absente")):
         response = client.delete("/api/exams/e1", headers=_h("admin"))
-    assert response.status_code == 200  # l'examen est bien supprime malgre l'echec du journal
+    assert response.status_code == 200  # The exam is deleted even if audit logging fails
 
 
 # --------------------------------------------------------------------------
-# Pagination et filtres
+# Pagination and filters
 # --------------------------------------------------------------------------
 @pytest.fixture()
 def five_entries(app):

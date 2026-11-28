@@ -44,7 +44,7 @@ def test_anonymize_nom_insensible_a_la_casse():
 
 
 def test_anonymize_mot_entier_seulement():
-    # « ali » ne doit pas casser « capitale »
+    # "ali" must not alter "capital".
     assert anonymize_text("La capitale du Maroc", ["Ali"]) == "La capitale du Maroc"
 
 

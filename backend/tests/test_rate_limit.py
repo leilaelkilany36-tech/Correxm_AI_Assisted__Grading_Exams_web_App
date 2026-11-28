@@ -1,9 +1,7 @@
-﻿"""Limitation de debit de l'API (limite n°1 de la section 6 du rapport).
+"""API rate limiting (limit no. 1 in section 6 of the report).
 
-Aucune base de donnees ni Redis requis : le stockage est en memoire et
-l'authentification est simulee.
+No database or Redis is required: storage is in memory and authentication is mocked.
 """
-
 import pytest
 
 from app import create_app
@@ -14,14 +12,14 @@ from app.extensions import limiter
 def app(monkeypatch):
     application = create_app("testing")
     application.config.update(TESTING=True)
-    limiter.reset()  # compteurs propres a chaque test
+    limiter.reset()  # Reset counters for each test
 
-    # Route de test dans /api/ : traversee par protect_api puis par le limiteur
+    # Test route under /api/: passes through protect_api and then the limiter
     @application.route("/api/ping")
     def ping():
         return {"ok": True}
 
-    # Authentification simulee : "Bearer alice" => utilisateur alice
+    # Mock authentication: "Bearer alice" maps to user alice
     def fake_user():
         from flask import request
 

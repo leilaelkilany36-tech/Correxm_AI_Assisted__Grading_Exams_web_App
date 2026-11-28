@@ -1,6 +1,6 @@
-﻿-- Table du journal d'audit (modele AuditLog de frontend/prisma/schema.prisma).
--- A lancer UNE FOIS sur la base locale. Identique a ce que produirait `prisma db push`
--- pour ce modele ; sans danger si la table existe deja.
+-- Audit log table (AuditLog model in frontend/prisma/schema.prisma).
+-- Run ONCE against the local database. Equivalent to `prisma db push` for this model;
+-- safe to run if the table already exists.
 CREATE TABLE IF NOT EXISTS "audit_log" (
     "id" TEXT NOT NULL,
     "userId" TEXT,

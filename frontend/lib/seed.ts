@@ -3,7 +3,7 @@ import { prisma } from "./db";
 
 export async function seed() {
   const users = [
-        {
+    {
       name: "Admin Test",
       email: "admin@test.com",
       password: "Admin12345!",

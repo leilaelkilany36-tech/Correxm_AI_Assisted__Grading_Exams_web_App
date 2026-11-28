@@ -279,7 +279,7 @@ class ClassroomService:
             # Check if user already exists by email
             student = User.query.filter_by(email=email).first()
             if not student:
-                # Mot de passe aléatoire, affiche une seule fois a l'enseignant
+                # Generate a random password and show it to the teacher only once
                 temporary_password = secrets.token_urlsafe(9)
                 student_data = UserService.create_user(
                     name=name, email=email, password=temporary_password, role="student"

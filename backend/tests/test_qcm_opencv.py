@@ -11,7 +11,7 @@ from app.pipeline.qcm_opencv import (  # noqa: E402
     detect_marks, detect_marks_by_question, group_boxes, render_pdf_page_images,
 )
 
-W, H = 1240, 1754                       # A4 à 150 dpi
+W, H = 1240, 1754                       # A4 at 150 dpi
 
 
 def _font():
@@ -45,8 +45,8 @@ def _page(questions, text=True, scan=False):
                 d.line([x + 6, y + 20, x + 14, y + 30, x + 32, y + 6], fill="black", width=5)
             elif style == "fill":
                 d.rectangle([x + 4, y + 4, x + 32, y + 32], fill="black")
-            y += 60                      # écart entre deux options
-        y += 120                         # écart supplémentaire entre deux questions
+            y += 60                      # Space between options
+        y += 120                         # Extra space between questions
     arr = np.array(im)
     if scan:
         arr = np.array(PIL_Image.fromarray(arr).filter(ImageFilter.GaussianBlur(1.0)))
@@ -77,10 +77,10 @@ def test_deux_cases_cochees_donnent_multiple():
 
 def test_regroupement_par_question_et_position_de_la_case():
     q = detect_marks_by_question(_page([
-        [None, "x", None, None],      # question 1 : 2e option
-        [None, None, None, "fill"],   # question 2 : 4e option
-        [None, None, None, None],     # question 3 : aucune réponse
-        ["x", None, "tick", None],    # question 4 : deux cases
+        [None, "x", None, None],      # Question 1: second option
+        [None, None, None, "fill"],   # Question 2: fourth option
+        [None, None, None, None],     # Question 3: no answer
+        ["x", None, "tick", None],    # Question 4: two marked boxes
     ]))
     assert [(g.status, g.marked_indexes, g.option_count) for g in q] == [
         ("single", (1,), 4), ("single", (3,), 4), ("none", (), 4), ("multiple", (0, 2), 4),

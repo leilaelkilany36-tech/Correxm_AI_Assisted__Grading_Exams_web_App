@@ -8,7 +8,7 @@ from app.models.exam import Exam
 import csv
 import io
 from flask import Response
-from app.utils.export import build_results_rows, build_results_xlsx  # AJOUT
+from app.utils.export import build_results_rows, build_results_xlsx  # Added for XLSX export
 from app.extensions import limit_uploads
 
 exams_bp = Blueprint("exams", __name__, url_prefix="/api/exams")
@@ -219,7 +219,7 @@ def export_exam_results(current_user, exam_id):
         )
 
     log_action(current_user, "export.csv", "exam", exam_id, {"rows": len(submissions)})
-    content = "\ufeff" + output.getvalue()  # BOM UTF-8 pour Excel
+    content = "\ufeff" + output.getvalue()  # UTF-8 BOM for Excel
     response = Response(content, mimetype="text/csv")
     response.headers["Content-Disposition"] = (
         f'attachment; filename="resultats_{exam_id}.csv"'
@@ -227,11 +227,11 @@ def export_exam_results(current_user, exam_id):
     return response
 
 
-# AJOUT : export Excel natif
+# Native Excel export
 @exams_bp.route("/<exam_id>/export.xlsx", methods=["GET"])
 @require_auth
 def export_exam_results_xlsx(current_user, exam_id):
-    """Export Excel natif (.xlsx) des resultats (admin ou enseignant proprietaire)."""
+    """Export results as a native Excel (.xlsx) file for an admin or owning teacher."""
     exam = Exam.query.get(exam_id)
     if not exam:
         return jsonify({"success": False, "error": "Exam not found"}), 404
