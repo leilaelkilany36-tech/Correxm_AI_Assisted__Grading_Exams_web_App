@@ -84,7 +84,7 @@ def create_submission():
                 jsonify({"success": False, "error": f"Missing required field: {field}"}),
                 400,
             )
-        # S10 : un etudiant ne peut deposer que pour lui-meme
+    # S10: a student can submit work only for themselves
     current = getattr(g, "current_user", None)
     if current and current.get("role") == "student":
         if current.get("id") != data.get("student_id"):
@@ -102,7 +102,7 @@ def create_submission():
     if not pdf_file:
         return jsonify({"success": False, "error": "No file provided"}), 400
 
-    # Validation du fichier (type, signature, taille)
+    # Validate the file type, signature, and size
     try:
         validate_pdf(pdf_file)
     except ValueError as e:

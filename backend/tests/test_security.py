@@ -15,7 +15,7 @@ def _pdf_file(content: bytes, filename: str = "test.pdf") -> FileStorage:
     )
 
 
-# --- S6 : validation des fichiers ---
+# --- S6: file validation ---
 
 def test_validate_pdf_accepts_valid_pdf():
     assert validate_pdf(_pdf_file(b"%PDF-1.4\n%...")) is True
@@ -39,7 +39,7 @@ def test_validate_pdf_rejects_too_large():
     assert "volumineux" in str(exc.value).lower()
 
 
-# --- S2 : authentification obligatoire ---
+# --- S2: authentication required ---
 
 @pytest.fixture()
 def client():

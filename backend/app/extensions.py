@@ -1,12 +1,12 @@
-﻿"""Limitation de debit de l'API (limite n°1 de la section 6 du rapport).
+"""API rate limiting (limit no. 1 in section 6 of the report).
 
-- La cle est l'UTILISATEUR connecte (identifiant du jeton), a defaut l'adresse IP :
-  une ecole derriere une seule IP n'est pas bloquee d'un coup.
-- La limite est lue dans la configuration a chaque requete (RATE_LIMIT_DEFAULT).
-- Stockage dans Redis si REDIS_URL est defini ; si Redis tombe, la limitation est
-  suspendue au lieu de bloquer toute l'API.
+- The key is the authenticated USER (token identifier), falling back to the IP address,
+  so a school sharing one IP is not blocked all at once.
+- The limit is read from configuration on each request (RATE_LIMIT_DEFAULT).
+- Storage uses Redis when REDIS_URL is set. If Redis is unavailable, rate limiting is
+  suspended instead of blocking the entire API.
 
-Les tentatives de connexion sont gerees par Better Auth, cote frontend (auth.ts).
+Login attempts are handled by Better Auth on the frontend (auth.ts).
 """
 
 from flask import current_app, g, jsonify
@@ -30,7 +30,7 @@ limiter = Limiter(
     default_limits=[_limit("RATE_LIMIT_DEFAULT")],
 )
 
-# Limites plus strictes pour les routes sensibles (depot de fichiers, imports CSV)
+# Stricter limits for sensitive routes (file uploads and CSV imports)
 limit_uploads = limiter.limit(_limit("RATE_LIMIT_UPLOADS"))
 limit_imports = limiter.limit(_limit("RATE_LIMIT_IMPORTS"))
 

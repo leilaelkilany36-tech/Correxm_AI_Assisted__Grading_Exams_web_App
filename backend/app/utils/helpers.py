@@ -93,13 +93,13 @@ def validate_pdf(file_storage, max_bytes=MAX_PDF_BYTES):
 
     stream = file_storage.stream
 
-    # Signature binaire : tout PDF commence par %PDF-
+    # Binary signature: every PDF starts with %PDF-
     head = stream.read(5)
     stream.seek(0)
     if head != b"%PDF-":
         raise ValueError("Le fichier n'est pas un PDF valide (signature manquante)")
 
-    # Taille reelle
+    # Actual size
     stream.seek(0, 2)
     size = stream.tell()
     stream.seek(0)

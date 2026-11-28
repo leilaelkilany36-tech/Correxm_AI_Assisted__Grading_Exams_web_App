@@ -6,7 +6,7 @@ import re
 PLACEHOLDER = "[ÉTUDIANT]"
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE_RE = re.compile(r"(?<!\d)(?:\+212|00212|0)[\s.-]?[5-7](?:[\s.-]?\d){8}(?!\d)")
-DEFAULT_ID_REGEX = r"(?<!\d)\d{8,12}(?!\d)"   # suite de 8 à 12 chiffres : à adapter au format de votre établissement
+DEFAULT_ID_REGEX = r"(?<!\d)\d{8,12}(?!\d)"   # Sequence of 8 to 12 digits; adapt to your institution's format
 
 
 def student_terms(student):

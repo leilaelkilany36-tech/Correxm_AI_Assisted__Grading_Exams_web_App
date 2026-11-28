@@ -4,10 +4,10 @@ from app.config.database import db
 
 
 class Major(enum.Enum):
-    IL = "IL"  # ingenierie logicielle
-    SDBDIA = "SDBDIA"  # science des donnés big data ia
-    SITCN = "SITCN"  # Sécurité IT et Confiance Numérique
-    MGSI = "MGSI"  # Management et Gouvernance des Systèmes d'Information
+    IL = "IL"  # Software engineering
+    SDBDIA = "SDBDIA"  # Big Data and AI sciences
+    SITCN = "SITCN"  # IT security and digital trust
+    MGSI = "MGSI"  # Information systems management and governance
 
 
 class Classroom(db.Model):

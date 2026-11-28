@@ -95,7 +95,7 @@ class UserService:
                 email = data.get("email")
                 role = data.get("role", "student")
 
-                # Mot de passe aleatoire si non fourni
+                # Generate a random password if none was provided
                 password = data.get("password")
                 generated = False
                 if not password:

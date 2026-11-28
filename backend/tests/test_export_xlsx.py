@@ -30,7 +30,7 @@ def test_build_results_xlsx_content_and_formula_injection():
     )
     sheet = load_workbook(io.BytesIO(build_results_xlsx(rows))).active
     assert [c.value for c in sheet[1]] == EXPORT_HEADERS
-    assert sheet["A2"].value == "'=CMD()"  # formule neutralisee
-    assert sheet["D2"].value == 15.5  # note numerique, pas du texte
+    assert sheet["A2"].value == "'=CMD()"  # Formula is neutralized
+    assert sheet["D2"].value == 15.5  # Numeric score, not text
     assert sheet["E2"].value == 20
     assert sheet["D3"].value is None

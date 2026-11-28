@@ -1,0 +1,16 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Check PDF generation tools",
+			"type": "shell",
+			"command": "C:\\Program Files\\Python313\\python.exe",
+			"args": [
+				"-c",
+				"import importlib.util, pathlib; print({name: importlib.util.find_spec(name) is not None for name in ('reportlab', 'fpdf', 'PIL', 'fitz', 'weasyprint')}); print({name: pathlib.Path('C:/Windows/Fonts/' + name).exists() for name in ('segoepr.ttf', 'segoeprb.ttf', 'comic.ttf')})"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		}
+	]
+}

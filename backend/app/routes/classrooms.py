@@ -22,7 +22,7 @@ def get_classrooms(current_user):
         role = current_user.get("role")
         user_id = current_user.get("id")
 
-        # Un etudiant ne voit que les classes ou il est inscrit
+        # Students can see only the classes they are enrolled in
         if role == "student":
             from app.models.classroom import Classroom, ClassroomStudent
 
@@ -43,7 +43,7 @@ def get_classrooms(current_user):
         limit = request.args.get("limit", 100, type=int)
         offset = request.args.get("offset", 0, type=int)
 
-        # Un enseignant ne voit que ses classes (prioritaire sur le filtre)
+        # Teachers can see only their own classes; this takes precedence over the filter
         if role == "teacher":
             instructor_id = user_id
 

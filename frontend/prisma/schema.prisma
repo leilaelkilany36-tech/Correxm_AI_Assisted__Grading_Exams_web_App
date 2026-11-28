@@ -340,6 +340,8 @@ model Jwks {
   crv        String?
   createdAt  DateTime
   expiresAt  DateTime?
+  alg        String?
+  crv        String?
 
   @@map("jwks")
 }

@@ -13,15 +13,15 @@ class Config:
     SQLALCHEMY_ECHO = False
     MAX_CONTENT_LENGTH = 10 * 1024 * 1024
     
-    # Limitation de debit : voir app/extensions.py
+    # Rate limiting: see app/extensions.py
     RATE_LIMIT_DEFAULT = os.getenv('RATE_LIMIT_DEFAULT', '600 per minute')
     RATE_LIMIT_UPLOADS = os.getenv('RATE_LIMIT_UPLOADS', '30 per minute')
     RATE_LIMIT_IMPORTS = os.getenv('RATE_LIMIT_IMPORTS', '10 per minute')
     RATELIMIT_STORAGE_URI = os.getenv('REDIS_URL', 'memory://')
     RATELIMIT_HEADERS_ENABLED = True
-    RATELIMIT_SWALLOW_ERRORS = True  # Redis indisponible : on ne bloque pas l'API
+    RATELIMIT_SWALLOW_ERRORS = True  # Do not block the API when Redis is unavailable
 
-    # Better Auth : URL publique (celle du jeton) et URL interne (pour joindre le frontend)
+    # Better Auth: public URL (used by the token) and internal URL (used to reach the frontend)
     BETTER_AUTH_URL = os.getenv('BETTER_AUTH_URL', 'http://localhost:3000')
     BETTER_AUTH_INTERNAL_URL = os.getenv('BETTER_AUTH_INTERNAL_URL', BETTER_AUTH_URL)
 
