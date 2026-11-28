@@ -129,8 +129,9 @@ export function DashboardSidebar({ user }: DashboardSidebarProps) {
         <SidebarMenuButton
           size="lg"
           className="data-open:bg-sidebar-accent data-open:text-sidebar-accent-foreground justify-center"
-        >
-                    <Logo className="h-auto w-32!" />
+        >        
+            <Logo className="h-9! w-32!" />
+          
         </SidebarMenuButton>
       </SidebarHeader>
       <SidebarContent>
