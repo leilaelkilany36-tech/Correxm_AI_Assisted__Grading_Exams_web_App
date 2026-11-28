@@ -116,7 +116,17 @@
   --sidebar-border: oklch(0.320 0.037 315.0);
   --sidebar-ring: oklch(0.690 0.064 325.3);
 }
+input:autofill {
+  background-color: transparent !important;
+  color: inherit !important;
+  filter: none !important;
+}
 
+input:-moz-autofill {
+  background-color: transparent !important;
+  color: inherit !important;
+  filter: none !important;
+}
 @layer base {
   * {
     @apply border-border outline-ring/50;
