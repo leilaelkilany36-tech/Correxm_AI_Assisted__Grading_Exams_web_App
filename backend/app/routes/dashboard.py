@@ -56,13 +56,13 @@ def get_dashboard_stats(current_user):
         # Get graded submissions
         graded_count = Submission.query.filter_by(
             student_id=user_id,
-            status=GradingStatus.GRADED
+            status=GradingStatus.PUBLISHED
         ).count()
         
         # Calculate average score
         avg_score = db.session.query(func.avg(Submission.total_score)).filter(
             Submission.student_id == user_id,
-            Submission.status == GradingStatus.GRADED,
+            Submission.status == GradingStatus.PUBLISHED,
             Submission.total_score.isnot(None)
         ).scalar() or 0
         
@@ -131,9 +131,13 @@ def get_recent_activity(current_user):
                 "id": sub.id,
                 "type": "submission",
                 "title": f"Submitted {sub.exam.title}",
-                "description": f"Score: {sub.total_score or 'Pending'}",
+                "description": (
+                    f"Score: {sub.total_score}"
+                    if sub.status == GradingStatus.PUBLISHED and sub.total_score is not None
+                    else "Results pending publication"
+                ),
                 "timestamp": sub.created_at.isoformat(),
-                "status": sub.status.value,
+                "status": sub.status.value if sub.status == GradingStatus.PUBLISHED else "PENDING_PUBLICATION",
                 "link": f"/dashboard/submissions/{sub.id}"
             })
     

@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Search,
@@ -68,6 +68,17 @@ export default function ExamSubmissionsPage() {
 
   const exam = examResponse?.data;
   const submissions = submissionsResponse?.data || [];
+  const exportMutation = useMutation({
+    mutationFn: () => api.exams.exportResults(examId),
+    onSuccess: (file) => {
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `exam-results-${examId}.xlsx`;
+      link.click();
+      URL.revokeObjectURL(url);
+    },
+  });
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -186,9 +197,9 @@ export default function ExamSubmissionsPage() {
             <FileText className="h-4 w-4" />
             View Exam Paper
           </Button>
-          <Button variant="outline" size="sm" className="gap-2">
+          <Button variant="outline" size="sm" className="gap-2" onClick={() => exportMutation.mutate()} disabled={exportMutation.isPending}>
             <Download className="h-4 w-4" />
-            Export Results
+            {exportMutation.isPending ? "Exporting..." : "Export Results"}
           </Button>
           <UploadSubmissionDialog examId={examId} classroomId={classroomId} />
         </div>
@@ -255,7 +266,7 @@ export default function ExamSubmissionsPage() {
                     </span>
                   </TableCell>
                   <TableCell>
-                    {submission.confidence ? (
+                    {submission.confidence !== null && submission.confidence !== undefined ? (
                       <div className="flex items-center gap-2">
                         <div className="w-12 h-1.5 bg-muted rounded-full overflow-hidden">
                           <div

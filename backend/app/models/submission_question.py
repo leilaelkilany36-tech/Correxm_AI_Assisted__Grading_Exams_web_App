@@ -63,6 +63,7 @@ class SubmissionQuestion(db.Model):
             'feedback': self.feedback,
             'isCorrect': self.is_correct,
             'examQuestionId': self.exam_question_id,
+            'maxPoints': self._exam_question_points(),
             'createdAt': self.created_at.isoformat() if self.created_at else None,
             'updatedAt': self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -71,4 +72,12 @@ class SubmissionQuestion(db.Model):
             data['subQuestions'] = [q.to_dict(include_sub_questions=True) for q in self.sub_questions]
         
         return data
+
+    def _exam_question_points(self):
+        if not self.exam_question_id:
+            return None
+        from app.models.question import Question
+
+        exam_question = db.session.get(Question, self.exam_question_id)
+        return float(exam_question.points) if exam_question else None
 

@@ -3,6 +3,7 @@ from app.services.classroom_service import ClassroomService
 from app.utils.auth import require_auth, require_role
 from app.utils.helpers import internal_error
 from app.extensions import limit_imports
+from app.models.classroom import Classroom, ClassroomStudent
 
 classrooms_bp = Blueprint("classrooms", __name__, url_prefix="/api/classrooms")
 
@@ -91,6 +92,11 @@ def get_classroom(current_user, classroom_id):
 @require_auth
 def get_classroom_students(current_user, classroom_id):
     """Get all students in a classroom"""
+    classroom = Classroom.query.get(classroom_id)
+    if not classroom:
+        return jsonify({"success": False, "error": "Classroom not found"}), 404
+    if current_user.get("role") != "admin" and classroom.instructor_id != current_user.get("id"):
+        return jsonify({"success": False, "error": "Access denied"}), 403
     try:
         students = ClassroomService.get_classroom_students(classroom_id)
         return jsonify({"success": True, "data": students}), 200
@@ -102,6 +108,16 @@ def get_classroom_students(current_user, classroom_id):
 @require_auth
 def get_classroom_exams(current_user, classroom_id):
     """Get all exams in a classroom"""
+    classroom = Classroom.query.get(classroom_id)
+    if not classroom:
+        return jsonify({"success": False, "error": "Classroom not found"}), 404
+    is_owner = classroom.instructor_id == current_user.get("id")
+    is_enrolled = ClassroomStudent.query.filter_by(
+        classroom_id=classroom_id,
+        student_id=current_user.get("id"),
+    ).first() is not None
+    if current_user.get("role") != "admin" and not is_owner and not is_enrolled:
+        return jsonify({"success": False, "error": "Access denied"}), 403
     try:
         exams = ClassroomService.get_classroom_exams(classroom_id)
         return jsonify({"success": True, "data": exams}), 200

@@ -116,14 +116,34 @@ def detect_marks(image, *, min_size: int = 14) -> QcmMarkResult:
 
 
 def render_pdf_page_images(pdf_bytes: bytes, dpi: int = 150) -> list:
-    """Render each PDF page as a BGR image (with pypdfium2, already planned for the other branches)."""
+    """Render each PDF page as a BGR image using PyMuPDF."""
     _require_cv2()
-    import pypdfium2 as pdfium
-    pdf = pdfium.PdfDocument(pdf_bytes)
-    return [
-        cv2.cvtColor(np.array(pdf[i].render(scale=dpi / 72).to_pil().convert("RGB")), cv2.COLOR_RGB2BGR)
-        for i in range(len(pdf))
-    ]
+    import pymupdf
+
+    document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        images = []
+        for page in document:
+            pixmap = page.get_pixmap(
+                dpi=dpi,
+                colorspace=pymupdf.csRGB,
+                alpha=False,
+            )
+            samples = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(
+                pixmap.height, pixmap.stride
+            )
+            rgb = samples[:, : pixmap.width * 3].reshape(
+                pixmap.height, pixmap.width, 3
+            )
+            images.append(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        return images
+    finally:
+        document.close()
+
+
+def detect_pdf_marks(pdf_bytes: bytes, dpi: int = 150) -> list[QcmMarkResult]:
+    """Detect marked boxes on every page of a PDF."""
+    return [detect_marks(image) for image in render_pdf_page_images(pdf_bytes, dpi=dpi)]
 
 
 def combine_page_results(results: Iterable[QcmMarkResult]) -> QcmMarkResult:
@@ -132,3 +152,22 @@ def combine_page_results(results: Iterable[QcmMarkResult]) -> QcmMarkResult:
     mark_count = sum(result.mark_count for result in pages)
     status = "none" if mark_count == 0 else "single" if mark_count == 1 else "multiple"
     return QcmMarkResult(status=status, mark_count=mark_count, regions=regions)
+
+
+def reconcile_mcq_detection(
+    student_answer: str | None,
+    is_answered: bool,
+    detection: QcmMarkResult | None,
+) -> tuple[str | None, bool, str | None]:
+    """Keep OCR as a suggestion and require a human to verify each QCM answer.
+
+    Page-level box detection has no question/option coordinates, so it cannot
+    safely confirm or reject the OCR answer for a particular question.
+    """
+    if detection is None:
+        detail = "Box detection was unavailable."
+    elif detection.mark_count == 0 and is_answered:
+        detail = "OCR found an answer, but no marked box was detected."
+    else:
+        detail = "The detected marks cannot be matched to this question."
+    return student_answer, True, f"{detail} Verify the answer against the scanned page."

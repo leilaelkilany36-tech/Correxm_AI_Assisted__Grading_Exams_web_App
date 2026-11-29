@@ -21,6 +21,7 @@ import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 
 import { api } from "@/lib/api-client";
+import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -41,7 +42,10 @@ export default function SubmissionDetailPage() {
   const router = useRouter();
   const submissionId = params.submissionId as string;
   const queryClient = useQueryClient();
+  const { data: session } = authClient.useSession();
+  const canManageGrades = session?.user?.role === "teacher" || session?.user?.role === "admin";
   const [editedTranscript, setEditedTranscript] = useState("");
+  const [gradeDrafts, setGradeDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
 
   const {
     data: submissionResponse,
@@ -75,11 +79,52 @@ export default function SubmissionDetailPage() {
     },
   });
 
+  const gradeMutation = useMutation({
+    mutationFn: async () => {
+      const leaves = submission?.sections?.flatMap((section) =>
+        (section.questions || []).flatMap((question) =>
+          question.subQuestions?.length ? question.subQuestions : [question],
+        ),
+      ) || [];
+      const grades = leaves.flatMap((question) => {
+        const draft = gradeDrafts[question.id];
+        if (!draft || draft.score.trim() === "") return [];
+        const score = Number(draft.score);
+        if (!Number.isFinite(score)) return [];
+        return [{ questionId: question.id, score, feedback: draft.feedback }];
+      });
+      return api.submissions.updateGrade(submissionId, grades);
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["submission", submissionId] }),
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: () => api.submissions.publishGrade(submissionId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["submission", submissionId] }),
+  });
+
   useEffect(() => {
     if (submission?.status === "TRANSCRIPTION_A_VERIFIER") {
       setEditedTranscript(submission.submissionTranscript ?? "");
     }
   }, [submission?.status, submission?.submissionTranscript]);
+
+  useEffect(() => {
+    if (!submission?.sections) return;
+    const drafts: Record<string, { score: string; feedback: string }> = {};
+    for (const section of submission.sections) {
+      for (const question of section.questions || []) {
+        const leaves = question.subQuestions?.length ? question.subQuestions : [question];
+        for (const leaf of leaves) {
+          drafts[leaf.id] = {
+            score: leaf.score === null || leaf.score === undefined ? "" : String(leaf.score),
+            feedback: leaf.feedback || "",
+          };
+        }
+      }
+    }
+    setGradeDrafts(drafts);
+  }, [submission?.updatedAt]);
 
   if (isLoading) {
     return (
@@ -120,6 +165,9 @@ export default function SubmissionDetailPage() {
   }
 
   const getStatusBadge = (status: string) => {
+    if (!canManageGrades && status !== "PUBLISHED") {
+      return <Badge variant="secondary">Awaiting results</Badge>;
+    }
     switch (status) {
       case "GRADED":
         return <Badge variant="success">Graded</Badge>;
@@ -164,21 +212,35 @@ export default function SubmissionDetailPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" className="gap-2">
+          <Button variant="outline" className="gap-2" render={<a href={submission.fileUrl} target="_blank" rel="noopener noreferrer" download />}>
             <FileText className="h-4 w-4" />
             Download PDF
           </Button>
-          <Button className="gap-2">
-            <Award className="h-4 w-4" />
-            Publish Grade
-          </Button>
+          {canManageGrades && submission.status !== "PUBLISHED" && (
+            <Button
+              className="gap-2"
+              onClick={() => publishMutation.mutate()}
+              disabled={submission.status !== "GRADED" || publishMutation.isPending}
+              title={submission.status !== "GRADED" ? "Complete every question before publishing" : undefined}
+            >
+              <Award className="h-4 w-4" />
+              {publishMutation.isPending ? "Publishing..." : "Publish Grade"}
+            </Button>
+          )}
         </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Main Content - Answers */}
         <div className="lg:col-span-2 space-y-6">
-          {submission.status === "TRANSCRIPTION_A_VERIFIER" && (
+          {!canManageGrades && submission.status !== "PUBLISHED" && (
+            <Alert>
+              <AlertCircle className="h-4 w-4" />
+              <AlertTitle>Results are not published yet</AlertTitle>
+              <AlertDescription>The teacher will make the score and correction visible here after review.</AlertDescription>
+            </Alert>
+          )}
+          {canManageGrades && submission.status === "TRANSCRIPTION_A_VERIFIER" && (
             <Card>
               <CardHeader>
                 <CardTitle>Transcription à vérifier</CardTitle>
@@ -211,6 +273,17 @@ export default function SubmissionDetailPage() {
               </CardContent>
             </Card>
           )}
+          {canManageGrades && (submission.status === "NEEDS_MANUAL_REVIEW" || submission.status === "GRADED") && (
+            <Alert>
+              <AlertCircle className="h-4 w-4" />
+              <AlertTitle>Review and adjust the grade</AlertTitle>
+              <AlertDescription>
+                Edit each score within its point limit, then save. The grade can be published once every exam question has a score.
+              </AlertDescription>
+            </Alert>
+          )}
+          {gradeMutation.isError && <Alert variant="destructive"><AlertTitle>Could not save the grade</AlertTitle><AlertDescription>Check that every score is within its question limit and try again.</AlertDescription></Alert>}
+          {publishMutation.isError && <Alert variant="destructive"><AlertTitle>Could not publish the grade</AlertTitle><AlertDescription>Resolve the remaining review items before publishing.</AlertDescription></Alert>}
           <Tabs defaultValue="answers" className="w-full">
             <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="answers">Answers & Feedback</TabsTrigger>
@@ -222,10 +295,9 @@ export default function SubmissionDetailPage() {
               {!submission.sections || submission.sections.length === 0 ? (
                 <Card>
                   <CardContent className="flex flex-col items-center justify-center py-12">
-                    <Loader2 className="h-8 w-8 text-muted-foreground animate-spin mb-4" />
-                    <p className="text-muted-foreground">
-                      Answers are being processed...
-                    </p>
+                    {submission.status === "PROCESSING" || submission.status === "PENDING_PROCESSING" ? (
+                      <><Loader2 className="h-8 w-8 text-muted-foreground animate-spin mb-4" /><p className="text-muted-foreground">Answers are being processed...</p></>
+                    ) : <p className="text-muted-foreground">No structured answers are available for this submission yet.</p>}
                   </CardContent>
                 </Card>
               ) : (
@@ -330,11 +402,58 @@ export default function SubmissionDetailPage() {
                               </div>
                             </div>
                           )}
+                          {canManageGrades && !question.subQuestions?.length && question.maxPoints !== undefined && (
+                            <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-[150px_1fr]">
+                              <label className="text-sm font-medium">
+                                Score / {question.maxPoints} pts
+                                <input
+                                  aria-label={`Score for question ${question.questionNumber}`}
+                                  type="number" min={0} max={question.maxPoints} step="0.01"
+                                  value={gradeDrafts[question.id]?.score ?? ""}
+                                  onChange={(event) => setGradeDrafts((current) => ({ ...current, [question.id]: { score: event.target.value, feedback: current[question.id]?.feedback || "" } }))}
+                                  className="mt-1 w-full rounded-md border bg-background px-3 py-2"
+                                />
+                              </label>
+                              <label className="text-sm font-medium">
+                                Teacher feedback
+                                <Textarea
+                                  value={gradeDrafts[question.id]?.feedback ?? ""}
+                                  onChange={(event) => setGradeDrafts((current) => ({ ...current, [question.id]: { score: current[question.id]?.score || "", feedback: event.target.value } }))}
+                                  className="mt-1 min-h-20"
+                                />
+                              </label>
+                            </div>
+                          )}
+                          {question.subQuestions?.map((subQuestion) => (
+                            <div key={subQuestion.id} className="space-y-3 rounded-lg border p-4">
+                              <div className="flex justify-between gap-4">
+                                <h4 className="font-medium">Question {subQuestion.questionNumber}</h4>
+                                <span className="text-sm">{subQuestion.score ?? "--"} / {subQuestion.maxPoints ?? "?"} pts</span>
+                              </div>
+                              <p className="text-sm text-muted-foreground">{subQuestion.questionText}</p>
+                              <div className="rounded bg-muted/50 p-3 text-sm whitespace-pre-wrap">{subQuestion.studentAnswer || "No answer detected"}</div>
+                              {canManageGrades && subQuestion.maxPoints !== undefined && (
+                                <div className="grid gap-3 sm:grid-cols-[150px_1fr]">
+                                  <label className="text-sm font-medium">Score / {subQuestion.maxPoints} pts
+                                    <input aria-label={`Score for question ${subQuestion.questionNumber}`} type="number" min={0} max={subQuestion.maxPoints} step="0.01" value={gradeDrafts[subQuestion.id]?.score ?? ""} onChange={(event) => setGradeDrafts((current) => ({ ...current, [subQuestion.id]: { score: event.target.value, feedback: current[subQuestion.id]?.feedback || "" } }))} className="mt-1 w-full rounded-md border bg-background px-3 py-2" />
+                                  </label>
+                                  <label className="text-sm font-medium">Teacher feedback
+                                    <Textarea value={gradeDrafts[subQuestion.id]?.feedback ?? ""} onChange={(event) => setGradeDrafts((current) => ({ ...current, [subQuestion.id]: { score: current[subQuestion.id]?.score || "", feedback: event.target.value } }))} className="mt-1 min-h-20" />
+                                  </label>
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </CardContent>
                       </Card>
                     ))}
                   </div>
                 ))
+              )}
+              {canManageGrades && (submission.status === "NEEDS_MANUAL_REVIEW" || submission.status === "GRADED") && (
+                <Button onClick={() => gradeMutation.mutate()} disabled={gradeMutation.isPending}>
+                  {gradeMutation.isPending ? "Saving..." : "Save reviewed scores"}
+                </Button>
               )}
             </TabsContent>
 
@@ -405,6 +524,8 @@ export default function SubmissionDetailPage() {
                         {submission.submissionTranscript}
                       </Streamdown>
                     </div>
+                  ) : !canManageGrades && submission.status !== "PUBLISHED" ? (
+                    <p className="text-sm text-muted-foreground">The transcript is hidden until the results are published.</p>
                   ) : (
                     <div className="flex flex-col items-center justify-center py-12 text-center">
                       <Loader2 className="h-8 w-8 text-muted-foreground animate-spin mb-4" />
@@ -478,7 +599,7 @@ export default function SubmissionDetailPage() {
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-muted-foreground">AI Confidence</span>
                   <span className="font-medium">
-                    {submission.confidence
+                    {submission.confidence !== null && submission.confidence !== undefined
                       ? `${(submission.confidence * 100).toFixed(0)}%`
                       : "--"}
                   </span>

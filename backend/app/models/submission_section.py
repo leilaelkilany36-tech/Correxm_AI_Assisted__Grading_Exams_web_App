@@ -37,7 +37,7 @@ class SubmissionSection(db.Model):
         }
         
         if include_questions:
-            data['questions'] = [q.to_dict() for q in self.questions]
+            data['questions'] = [q.to_dict(include_sub_questions=True) for q in self.questions]
         
         return data
 

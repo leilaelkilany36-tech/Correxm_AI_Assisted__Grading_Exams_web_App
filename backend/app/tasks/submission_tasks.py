@@ -163,7 +163,7 @@ def _grade_submission_question(
 ):
     """Grade one leaf question; aggregate parents with subquestions separately."""
     if not submission_question.is_answered:
-        return 0.0, "No answer provided", False, False, False
+        return 0.0, "No answer provided", False, True, False
 
     if exam_question is None:
         return None, "Unable to grade - no matching exam question found", None, False, True
@@ -180,6 +180,7 @@ def _grade_submission_question(
             exam_question.options,
             exam_question.points,
         )
+        needs_review = score is None
     else:
         score, feedback, needs_review = grade_written_answer_with_ai(
             question_text=exam_question.text,
@@ -351,14 +352,14 @@ def process_submission_ocr(self, submission_id):
         submission.page_count = pdf_page_count
         try:
             qcm_page_results = detect_pdf_marks(pdf_bytes)
+            qcm_detection = combine_page_results(qcm_page_results)
         except (RuntimeError, ValueError, OSError) as error:
             logger.warning(
                 "OpenCV QCM detection unavailable for submission %s: %s",
                 submission_id,
                 error,
             )
-            qcm_page_results = []
-        qcm_detection = combine_page_results(qcm_page_results)
+            qcm_detection = None
 
         if needs_transcription_validation:
             logger.info("Starting remote OCR for submission %s", submission_id)
@@ -436,17 +437,10 @@ def process_submission_ocr(self, submission_id):
         missing_keys = missing_answer_key(all_exam_questions)
         if missing_keys:
             logger.warning(
-                "Skipping grading for submission %s: exam %s has QCM questions "
-                "without a confirmed answer key: %s",
+                "QCM questions without answer keys will require manual grading for submission %s: %s",
                 submission_id,
-                exam.id,
                 ", ".join(str(number) for number in missing_keys),
             )
-            submission.total_score = None
-            submission.confidence = None
-            submission.status = GradingStatus.NEEDS_MANUAL_REVIEW
-            db.session.commit()
-            return
 
         top_level_exam_questions = [
             exam_question
@@ -482,6 +476,8 @@ def process_submission_ocr(self, submission_id):
         matched_question_count = 0
         grading_needs_manual_review = False
         qcm_needs_manual_review = False
+        matched_exam_question_ids = set()
+        created_sections = []
         
         for section_idx, section_data in enumerate(structured_data.get('sections', [])):
             section = SubmissionSection(
@@ -492,6 +488,7 @@ def process_submission_ocr(self, submission_id):
                 order=section_idx
             )
             db.session.add(section)
+            created_sections.append(section)
             logger.info(f"Created section: '{section.title}' ({section.type})")
             
             for question_idx, question_data in enumerate(section_data.get('questions', [])):
@@ -519,6 +516,7 @@ def process_submission_ocr(self, submission_id):
                 )
                 if exam_question:
                     matched_question_count += 1
+                    matched_exam_question_ids.add(exam_question.id)
                     question.exam_question_id = exam_question.id
                     logger.info(f"  Matched question {question_number} to exam question")
                     subquestion_matcher = QuestionMatcher(
@@ -554,12 +552,10 @@ def process_submission_ocr(self, submission_id):
                         total_score += score
                     if needs_review:
                         grading_needs_manual_review = True
-                    if (
-                        question_type_is_mcq := getattr(
-                            exam_question.question_type,
-                            "value",
-                            exam_question.question_type,
-                        )
+                    if exam_question and getattr(
+                        exam_question.question_type,
+                        "value",
+                        exam_question.question_type,
                     ) == "mcq":
                         student_answer, mcq_review, mcq_feedback = reconcile_mcq_detection(
                             question.student_answer,
@@ -702,6 +698,56 @@ def process_submission_ocr(self, submission_id):
                         sum(score for score in sub_question_scores if score is not None),
                         exam_question.points,
                     ) or 0.0
+
+        # Preserve exam questions the structurer missed so a teacher can grade them.
+        for exam_question in top_level_exam_questions:
+            if exam_question.id in matched_exam_question_ids:
+                continue
+            if not created_sections:
+                section = SubmissionSection(
+                    id=str(uuid.uuid4()),
+                    submission_id=submission.id,
+                    title="Manual review",
+                    type="written",
+                    order=0,
+                )
+                db.session.add(section)
+                created_sections.append(section)
+            section = created_sections[0]
+            missing_question = SubmissionQuestion(
+                id=str(uuid.uuid4()),
+                section_id=section.id,
+                question_number=exam_question.question_number,
+                order=len(section.questions),
+                question_text=exam_question.text,
+                question_type=getattr(exam_question.question_type, "value", exam_question.question_type),
+                options=exam_question.options,
+                student_answer=None,
+                is_answered=False,
+                score=None,
+                feedback="Question not detected; manual grading required",
+                exam_question_id=exam_question.id,
+            )
+            db.session.add(missing_question)
+            questions_processed += 1
+            grading_needs_manual_review = True
+            for child_order, exam_sub_question in enumerate(exam_question.sub_questions):
+                db.session.add(SubmissionQuestion(
+                    id=str(uuid.uuid4()),
+                    section_id=section.id,
+                    parent_question_id=missing_question.id,
+                    question_number=exam_sub_question.question_number,
+                    order=child_order,
+                    question_text=exam_sub_question.text,
+                    question_type=getattr(exam_sub_question.question_type, "value", exam_sub_question.question_type),
+                    options=exam_sub_question.options,
+                    student_answer=None,
+                    is_answered=False,
+                    score=None,
+                    feedback="Sub-question not detected; manual grading required",
+                    exam_question_id=exam_sub_question.id,
+                ))
+                questions_processed += 1
         
         # Update submission with total score and status
         submission.total_score = scale_score_to_total(

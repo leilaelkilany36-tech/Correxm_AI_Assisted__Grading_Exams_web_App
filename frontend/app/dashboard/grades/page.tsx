@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import { useQuery, useQueries } from "@tanstack/react-query";
 import api from "@/lib/api-client";
+import { authClient } from "@/lib/auth-client";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -15,6 +16,13 @@ import {
 } from "@/components/ui/table";
 
 export default function GradesPage() {
+  const { data: session } = authClient.useSession();
+  const isStudent = session?.user?.role === "student";
+  const myGradesQuery = useQuery({
+    queryKey: ["my-published-grades"],
+    queryFn: async () => (await api.submissions.getMine()).data ?? [],
+    enabled: isStudent,
+  });
   const { data: classrooms = [], isPending } = useQuery({
     queryKey: ["classrooms"],
     queryFn: async () => {
@@ -44,10 +52,11 @@ export default function GradesPage() {
         const response = await api.exams.getSubmissions(exam.id);
         return response.data ?? [];
       },
+      enabled: !isStudent,
     })),
   });
 
-  const isLoading =
+  const isLoading = isStudent ? myGradesQuery.isLoading :
     isPending ||
     examQueries.some((q) => q.isPending) ||
     submissionQueries.some((q) => q.isPending);
@@ -74,6 +83,35 @@ export default function GradesPage() {
       average,
     };
   });
+
+  if (isStudent) {
+    const grades = myGradesQuery.data ?? [];
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">My grades</h1>
+          <p className="text-muted-foreground">Scores appear here after the teacher publishes them.</p>
+        </div>
+        {isLoading ? <Skeleton className="h-40 w-full" /> : grades.length === 0 ? (
+          <p className="text-muted-foreground">No submissions yet.</p>
+        ) : (
+          <Table>
+            <TableHeader><TableRow><TableHead>Exam</TableHead><TableHead>Status</TableHead><TableHead>Score</TableHead><TableHead>Submitted</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {grades.map((grade) => (
+                <TableRow key={grade.id}>
+                  <TableCell><Link className="font-medium hover:underline" href={`/dashboard/submissions/${grade.id}` as Route}>{grade.examTitle}</Link></TableCell>
+                  <TableCell>{grade.status === "PUBLISHED" ? "Published" : "Awaiting results"}</TableCell>
+                  <TableCell>{grade.totalScore !== null ? `${grade.totalScore} / ${grade.examTotalScore}` : "—"}</TableCell>
+                  <TableCell>{grade.createdAt ? new Date(grade.createdAt).toLocaleDateString() : "—"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

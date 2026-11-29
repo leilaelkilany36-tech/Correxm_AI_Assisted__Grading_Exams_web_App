@@ -6,7 +6,7 @@ from app.models.classroom import Classroom, Major
 from app.models.user import User, Role
 from app.config.database import db
 from app.models.classroom import ClassroomStudent
-from app.models.submission import Submission
+from app.models.submission import Submission, GradingStatus
 from app.models.exam import Exam
 from sqlalchemy import func
 import secrets
@@ -211,6 +211,7 @@ class ClassroomService:
                 .filter(
                     Submission.student_id == student.id,
                     Exam.classroom_id == classroom_id,
+                    Submission.status == GradingStatus.PUBLISHED,
                     Submission.total_score.isnot(None),
                 )
                 .scalar()

@@ -164,6 +164,7 @@ export interface SubmissionQuestion {
   feedback?: string;
   isCorrect?: boolean;
   examQuestionId?: string;
+  maxPoints?: number;
   subQuestions?: SubmissionQuestion[];
   createdAt: string;
   updatedAt: string;
@@ -489,6 +490,14 @@ export const api = {
       return response.data;
     },
 
+    exportResults: async (examId: string) => {
+      const response = await apiClient.get<Blob>(
+        `/api/exams/${examId}/export.xlsx`,
+        { responseType: "blob" },
+      );
+      return response.data;
+    },
+
     /**
      * Update a specific question in an exam
      */
@@ -548,6 +557,20 @@ export const api = {
       return response.data;
     },
 
+    getMine: async () => {
+      const response = await apiClient.get<ApiResponse<Array<{
+        id: string;
+        examId: string;
+        examTitle: string;
+        status: "PUBLISHED" | "PENDING_PUBLICATION";
+        totalScore: number | null;
+        examTotalScore: number | null;
+        createdAt: string | null;
+        updatedAt: string | null;
+      }>>>("/api/submissions/mine");
+      return response.data;
+    },
+
     validateTranscription: async (
       submissionId: string,
       transcript?: string,
@@ -555,6 +578,24 @@ export const api = {
       const response = await apiClient.post<ApiResponse<Submission>>(
         `/api/submissions/${submissionId}/transcription/validate`,
         transcript === undefined ? {} : { transcript },
+      );
+      return response.data;
+    },
+
+    updateGrade: async (
+      submissionId: string,
+      grades: Array<{ questionId: string; score: number; feedback: string }>,
+    ) => {
+      const response = await apiClient.patch<ApiResponse<Submission>>(
+        `/api/submissions/${submissionId}/grade`,
+        { grades },
+      );
+      return response.data;
+    },
+
+    publishGrade: async (submissionId: string) => {
+      const response = await apiClient.post<ApiResponse<Submission>>(
+        `/api/submissions/${submissionId}/publish`,
       );
       return response.data;
     },
