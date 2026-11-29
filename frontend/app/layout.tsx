@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { QueryProvider } from "@/components/query-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const figtree = Figtree({ subsets: ["latin"], variable: "--font-figtree" });
 
@@ -41,6 +42,7 @@ export default function RootLayout({
             <QueryProvider>
               {children}
               <Toaster richColors duration={2000} />
+              <ThemeToggle />
             </QueryProvider>
           </ThemeProvider>
         </NuqsAdapter>

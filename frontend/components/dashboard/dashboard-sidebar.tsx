@@ -1,5 +1,5 @@
 "use client";
-
+import { Logo } from "@/assets/logo";
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -129,8 +129,9 @@ export function DashboardSidebar({ user }: DashboardSidebarProps) {
         <SidebarMenuButton
           size="lg"
           className="data-open:bg-sidebar-accent data-open:text-sidebar-accent-foreground justify-center"
-        >
-          <img src="/gradeflow-logo.svg" className="w-32!" alt="GradeFlow" />
+        >        
+            <Logo className="h-9! w-32!" />
+          
         </SidebarMenuButton>
       </SidebarHeader>
       <SidebarContent>
