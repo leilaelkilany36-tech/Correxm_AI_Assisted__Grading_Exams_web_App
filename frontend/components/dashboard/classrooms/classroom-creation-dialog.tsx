@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/item";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api-client";
+import { authClient } from "@/lib/auth-client";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
@@ -67,7 +68,7 @@ const formSchema = z.object({
     .string()
     .min(9, "Academic year must be at least 9 characters.")
     .default("2025-2026"),
-  instructorId: z.string(),
+  instructorId: z.string().optional(),
 });
 
 type FormData = z.infer<typeof formSchema>;
@@ -82,14 +83,18 @@ export function ClassroomCreationDialog({
   onOpenChange,
 }: ClassroomCreationDialogProps) {
   const queryClient = useQueryClient();
+  const { data: session } = authClient.useSession();
+  const isAdmin = session?.user?.role === "admin";
 
-  const { data: teachers, isPending: isLoadingTeachers } = useQuery({
+  const { data: teachers, isPending: isTeachersPending } = useQuery({
     queryKey: ["teachers"],
     queryFn: async () => {
       const teachers = await api.users.getTeachers();
       return teachers.data;
     },
+    enabled: isAdmin,
   });
+  const isLoadingTeachers = isAdmin && isTeachersPending;
 
   const form = useForm({
     resolver: zodResolver(formSchema),
@@ -104,7 +109,7 @@ export function ClassroomCreationDialog({
 
   const { mutateAsync: createClassroom, isPending } = useMutation({
     mutationKey: ["createClassroom"],
-    mutationFn: async (classroomData: FormData) => {
+    mutationFn: async (classroomData: FormData & { instructorId: string }) => {
       const classroom = await api.classrooms.create({
         name: classroomData.name,
         description: classroomData.description,
@@ -124,7 +129,19 @@ export function ClassroomCreationDialog({
   });
 
   const handleSubmit = async (data: FormData) => {
-    await createClassroom(data);
+    const instructorId = isAdmin ? data.instructorId : session?.user?.id;
+    if (!instructorId) {
+      if (isAdmin) {
+        form.setError("instructorId", {
+          type: "required",
+          message: "Select the teacher responsible for this classroom.",
+        });
+      } else {
+        toast.error("Sign in with a teacher or administrator account to create a classroom.");
+      }
+      return;
+    }
+    await createClassroom({ ...data, instructorId });
   };
 
   const handleCancel = () => {
@@ -146,7 +163,9 @@ export function ClassroomCreationDialog({
           <DialogHeader>
             <DialogTitle>Create New Classroom</DialogTitle>
             <DialogDescription>
-              Add a new classroom to organize your students and exams.
+              {isAdmin
+                ? "Add a classroom and choose the teacher responsible for it."
+                : "Add a classroom to organize your students and exams."}
             </DialogDescription>
           </DialogHeader>
           <FieldSet disabled={isLoadingTeachers} className="py-4">
@@ -175,10 +194,11 @@ export function ClassroomCreationDialog({
                   </Field>
                 )}
               />
-              <Controller
-                name="instructorId"
-                control={form.control}
-                render={({ field, fieldState }) => (
+              {isAdmin && (
+                <Controller
+                  name="instructorId"
+                  control={form.control}
+                  render={({ field, fieldState }) => (
                   <Field data-invalid={fieldState.invalid}>
                     <FieldLabel htmlFor="classroom-instructor">
                       Instructor
@@ -232,8 +252,9 @@ export function ClassroomCreationDialog({
                       <FieldError errors={[fieldState.error]} />
                     )}
                   </Field>
-                )}
-              />
+                  )}
+                />
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <Controller
                   name="academicYear"

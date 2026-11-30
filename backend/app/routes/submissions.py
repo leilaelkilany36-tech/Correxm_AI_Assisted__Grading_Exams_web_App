@@ -1,9 +1,9 @@
 import math
 
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, request, jsonify, current_app
 from app.utils.audit import log_action
 from app.utils.auth import require_auth
-from app.services.submission_service import SubmissionService
+from app.services.submission_service import SubmissionQueueError, SubmissionService
 from app.utils.helpers import validate_pdf
 from app.utils.helpers import internal_error
 from app.config.database import db
@@ -74,9 +74,28 @@ def validate_submission_transcription(current_user, submission_id):
     submission.status = GradingStatus.PROCESSING
     db.session.commit()
 
-    from app.tasks.submission_tasks import process_submission_ocr
+    try:
+        from app.tasks.submission_tasks import process_submission_ocr
 
-    process_submission_ocr.delay(submission.id)
+        process_submission_ocr.delay(submission.id)
+    except Exception:
+        # A failed broker connection must not leave the submission looking active.
+        db.session.rollback()
+        submission = Submission.query.get(submission_id)
+        if submission is not None:
+            submission.status = GradingStatus.TRANSCRIPTION_A_VERIFIER
+            db.session.commit()
+        current_app.logger.exception(
+            "Could not enqueue transcription validation for submission %s",
+            submission_id,
+        )
+        return (
+            jsonify({
+                "success": False,
+                "error": "Impossible de lancer le traitement. Vérifiez que Redis et le worker Celery sont démarrés, puis réessayez.",
+            }),
+            503,
+        )
     return jsonify({"success": True, "data": submission.to_dict(include_structure=True)})
 
 
@@ -103,22 +122,32 @@ def update_submission_grade(current_user, submission_id):
     if not isinstance(grades, list):
         return jsonify({"success": False, "error": "grades must be a list"}), 400
 
+    # Older clients can send a child question both at the section root and
+    # nested under its parent. Collapse identical entries, but reject
+    # conflicting scores for the same question.
+    unique_grades = {}
+    for grade in grades:
+        if not isinstance(grade, dict) or not isinstance(grade.get("questionId"), str):
+            return jsonify({"success": False, "error": "Each grade needs a questionId"}), 400
+        question_id = grade["questionId"]
+        previous = unique_grades.get(question_id)
+        if previous is not None:
+            if previous != grade:
+                return jsonify({"success": False, "error": "Conflicting grades for the same questionId"}), 400
+            continue
+        unique_grades[question_id] = grade
+    grades = list(unique_grades.values())
+
     questions = (
         SubmissionQuestion.query.join(SubmissionSection)
         .filter(SubmissionSection.submission_id == submission.id)
         .all()
     )
     by_id = {question.id: question for question in questions}
-    seen = set()
     for grade in grades:
-        if not isinstance(grade, dict) or not isinstance(grade.get("questionId"), str):
-            return jsonify({"success": False, "error": "Each grade needs a questionId"}), 400
         question = by_id.get(grade["questionId"])
         if question is None:
             return jsonify({"success": False, "error": "Question does not belong to this submission"}), 400
-        if question.id in seen:
-            return jsonify({"success": False, "error": "Duplicate questionId"}), 400
-        seen.add(question.id)
         if question.sub_questions:
             return jsonify({"success": False, "error": "Grade sub-questions individually"}), 400
         exam_question = Question.query.filter_by(
@@ -208,7 +237,7 @@ def publish_submission_grade(current_user, submission_id):
 @submissions_bp.route("/", methods=["POST"])
 @limit_uploads
 @require_auth
-def create_submission():
+def create_submission(current_user):
     """Upload a new submission"""
     # Handle form data
     data = request.form.to_dict()
@@ -230,28 +259,26 @@ def create_submission():
     if not exam:
         return jsonify({"success": False, "error": "Exam not found"}), 404
 
-    current = getattr(g, "current_user", None)
-    if current:
-        role = current.get("role")
-        allowed = role == "admin"
-        if role == "student":
-            allowed = (
-                current.get("id") == data.get("student_id")
-                and ClassroomStudent.query.filter_by(
-                    classroom_id=exam.classroom_id,
-                    student_id=current.get("id"),
-                ).first() is not None
-            )
-        elif role == "teacher":
-            allowed = (
-                exam.classroom.instructor_id == current.get("id")
-                and ClassroomStudent.query.filter_by(
-                    classroom_id=exam.classroom_id,
-                    student_id=data.get("student_id"),
-                ).first() is not None
-            )
-        if not allowed:
-            return jsonify({"success": False, "error": "Access denied"}), 403
+    role = current_user.get("role")
+    allowed = role == "admin"
+    if role == "student":
+        allowed = (
+            current_user.get("id") == data.get("student_id")
+            and ClassroomStudent.query.filter_by(
+                classroom_id=exam.classroom_id,
+                student_id=current_user.get("id"),
+            ).first() is not None
+        )
+    elif role == "teacher":
+        allowed = (
+            exam.classroom.instructor_id == current_user.get("id")
+            and ClassroomStudent.query.filter_by(
+                classroom_id=exam.classroom_id,
+                student_id=data.get("student_id"),
+            ).first() is not None
+        )
+    if not allowed:
+        return jsonify({"success": False, "error": "Access denied"}), 403
 
     pdf_file = request.files.get("file")
     if not pdf_file:
@@ -272,6 +299,8 @@ def create_submission():
         return jsonify({"success": True, "data": submission}), 201
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 404
+    except SubmissionQueueError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
     except Exception as e:
         return internal_error(e)
 

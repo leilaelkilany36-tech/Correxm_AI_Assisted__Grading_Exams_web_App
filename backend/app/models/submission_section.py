@@ -37,7 +37,12 @@ class SubmissionSection(db.Model):
         }
         
         if include_questions:
-            data['questions'] = [q.to_dict(include_sub_questions=True) for q in self.questions]
+            # Child questions are already serialized inside their parent.
+            data['questions'] = [
+                q.to_dict(include_sub_questions=True)
+                for q in self.questions
+                if q.parent_question_id is None
+            ]
         
         return data
 

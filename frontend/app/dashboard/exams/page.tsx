@@ -28,7 +28,15 @@ export default function ExamsPage() {
       queryKey: ["classroom-exams", classroom.id],
       queryFn: async () => {
         const response = await api.classrooms.getExams(classroom.id);
-        return response.data ?? [];
+        const payload: unknown = response.data;
+        if (Array.isArray(payload)) return payload;
+        if (payload && typeof payload === "object") {
+          const wrapped = payload as { data?: unknown; exams?: unknown; items?: unknown };
+          if (Array.isArray(wrapped.data)) return wrapped.data;
+          if (Array.isArray(wrapped.exams)) return wrapped.exams;
+          if (Array.isArray(wrapped.items)) return wrapped.items;
+        }
+        return [];
       },
     })),
   });
@@ -50,7 +58,8 @@ export default function ExamsPage() {
         <p className="text-muted-foreground">No classrooms yet.</p>
       ) : (
         classrooms.map((classroom, index) => {
-          const exams = examQueries[index]?.data ?? [];
+          const queryData: unknown = examQueries[index]?.data;
+          const exams = Array.isArray(queryData) ? queryData : [];
           return (
             <Card key={classroom.id}>
               <CardHeader>

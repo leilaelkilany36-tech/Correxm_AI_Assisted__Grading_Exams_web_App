@@ -97,9 +97,12 @@ export function UploadSubmissionDialog({
       form.reset();
       setFile(null);
     },
-    onError: (error: AxiosError<{ error: string }>) => {
+    onError: (error: AxiosError<{ error?: string; detail?: string }>) => {
       toast.error("Failed to upload submission", {
-        description: error.response?.data?.error || "Please try again later.",
+        description:
+          error.response?.data?.detail ||
+          error.response?.data?.error ||
+          "Please try again later.",
       });
     },
   });

@@ -1,10 +1,17 @@
 import uuid
 import os
+import logging
 from datetime import datetime
 from app.models.submission import Submission, GradingStatus
 from app.models.exam import Exam
 from app.models.user import User
 from app.config.database import db
+
+logger = logging.getLogger(__name__)
+
+
+class SubmissionQueueError(RuntimeError):
+    """Raised when a saved submission cannot be sent to Celery."""
 
 
 class SubmissionService:
@@ -76,11 +83,22 @@ class SubmissionService:
         
         db.session.add(submission)
         db.session.commit()
+        submission_id = submission.id
         
         # Enqueue OCR and grading task
-        print(f"[DEBUG] Queueing submission processing for {submission.id}")
-        result = process_submission_ocr.delay(submission.id)
-        print(f"[DEBUG] Task queued with ID: {result.id}")
+        try:
+            process_submission_ocr.delay(submission_id)
+        except Exception as error:
+            db.session.rollback()
+            submission = Submission.query.get(submission_id)
+            if submission is not None:
+                submission.status = GradingStatus.FAILED
+                db.session.commit()
+            logger.exception("Could not enqueue submission %s", submission_id)
+            raise SubmissionQueueError(
+                "The submission was saved, but processing could not be queued. "
+                "Check that Redis and the Celery worker are running."
+            ) from error
         
         return submission.to_dict()
 

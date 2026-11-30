@@ -58,9 +58,9 @@ export default function ExamSubmissionsPage() {
       const submissions = query.state.data?.data || [];
       // Poll while any submission is queued or actively processing.
       const hasProcessing = submissions.some(
-        (s: any) =>
-          s.status === "PENDING_PROCESSING" ||
-          s.status === "PROCESSING"
+        (submission) =>
+          submission.status === "PENDING_PROCESSING" ||
+          submission.status === "PROCESSING"
       );
       return hasProcessing ? 3000 : false;
     },
@@ -146,6 +146,7 @@ export default function ExamSubmissionsPage() {
           variant="ghost"
           size="sm"
           className="gap-2"
+          nativeButton={false}
           render={<Link href={`/dashboard/classrooms/${classroomId}`} />}
         >
           <ArrowLeft className="h-4 w-4" />
@@ -170,6 +171,7 @@ export default function ExamSubmissionsPage() {
           <Button
             variant="outline"
             size="icon"
+            nativeButton={false}
             render={<Link href={`/dashboard/classrooms/${classroomId}`} />}
           >
             <ArrowLeft className="h-4 w-4" />
@@ -188,6 +190,7 @@ export default function ExamSubmissionsPage() {
             variant="outline"
             size="sm"
             className="gap-2"
+            nativeButton={false}
             render={
               <Link
                 href={`/dashboard/classrooms/${classroomId}/exams/${examId}`}

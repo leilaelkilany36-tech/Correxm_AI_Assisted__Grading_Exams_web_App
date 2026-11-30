@@ -42,9 +42,13 @@ apiClient.interceptors.response.use(
   },
   (error) => {
     if (error.response) {
-      console.error("API Error:", error.response.data);
+      console.error(
+        `API Error: status=${error.response.status ?? "unknown"} url=${error.config?.url ?? "unknown"} data=${JSON.stringify(error.response.data)} message=${error.message}`,
+      );
     } else if (error.request) {
-      console.error("No response from server");
+      console.error(
+        `No response from server: method=${error.config?.method ?? "unknown"} url=${error.config?.url ?? "unknown"} code=${error.code ?? "unknown"} message=${error.message}`,
+      );
     } else {
       console.error("Error:", error.message);
     }
@@ -94,6 +98,12 @@ export interface ClassroomStudent extends User {
   averageScore: number;
 }
 
+export interface ExamOption {
+  id: string;
+  text: string;
+  isCorrect?: boolean;
+}
+
 export interface SubQuestion {
   id: string;
   parentQuestionId: string;
@@ -112,7 +122,7 @@ export interface Question {
   text: string;
   points?: number;
   type: "mcq" | "open" | "algorithm" | "proof" | "calculation";
-  options?: any; // JSON field for MCQ options
+  options?: ExamOption[];
   order: number;
   createdAt: string;
   updatedAt: string;
@@ -157,7 +167,7 @@ export interface SubmissionQuestion {
   order: number;
   questionText?: string;
   questionType: "mcq" | "open" | "algorithm" | "proof" | "calculation" | "truefalse" | "shortanswer";
-  options?: any[];
+  options?: ExamOption[];
   studentAnswer?: string;
   isAnswered: boolean;
   score?: number;
@@ -452,6 +462,7 @@ export const api = {
           headers: {
             "Content-Type": "multipart/form-data",
           },
+          timeout: 120_000,
         },
       );
       return response.data;
@@ -542,6 +553,7 @@ export const api = {
           headers: {
             "Content-Type": "multipart/form-data",
           },
+          timeout: 120_000,
         },
       );
       return response.data;

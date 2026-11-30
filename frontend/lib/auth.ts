@@ -5,6 +5,15 @@ import { jwt } from "better-auth/plugins";
 import { scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const auth = betterAuth({
+  baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",
+  trustedOrigins: [
+    ...new Set(
+      (process.env.BETTER_AUTH_TRUSTED_ORIGINS || "")
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    ),
+  ],
   database: prismaAdapter(prisma, {
     provider: "postgresql",
   }),
@@ -39,17 +48,15 @@ export const auth = betterAuth({
     additionalFields: {
       role: {
         type: "string",
-        enum: ["student", "teacher", "admin"],
         default: "student",
         returned: true,
       },
     },
   },
-  experimental: { joins: true },
   plugins: [
     jwt({
       jwt: {
-        definePayload: ({ user }) => {
+        definePayload: ({ user }: { user: { id: string; email: string; name: string; role: string } }) => {
           return {
             id: user.id,
             email: user.email,

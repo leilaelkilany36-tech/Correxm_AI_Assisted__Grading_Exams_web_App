@@ -1,5 +1,6 @@
 """Deterministic application of LLM-produced rubric awards."""
 
+from concurrent.futures import ThreadPoolExecutor
 from statistics import median
 from typing import Any
 
@@ -11,10 +12,17 @@ from app.pipeline.anti_injection import validate_award
 class GradingEngine:
     """Ask for rubric awards as JSON, then compute and clamp the score in code."""
 
-    def __init__(self, *, passes: int = 3, llm_client: Any | None = None):
+    def __init__(
+        self,
+        *,
+        passes: int = 3,
+        parallelism: int | None = None,
+        llm_client: Any | None = None,
+    ):
         if passes < 1:
             raise ValueError("The grading engine requires at least one pass")
         self.passes = passes
+        self.parallelism = min(passes, max(1, parallelism or passes))
         self.llm = llm_client or GroqLlmClient()
 
     def grade_written_answer(
@@ -44,11 +52,16 @@ class GradingEngine:
         awards: list[float] = []
         feedbacks: list[str] = []
 
-        for _ in range(self.passes):
-            result = self.llm.chat_json(
+        def request_grade(_):
+            return self.llm.chat_json(
                 [{"role": "user", "content": prompt}],
                 temperature=0.2,
             )
+
+        with ThreadPoolExecutor(max_workers=self.parallelism) as executor:
+            results = list(executor.map(request_grade, range(self.passes)))
+
+        for result in results:
             awarded, feedback = self._validate_pass(
                 result,
                 max_points=max_points,

@@ -212,10 +212,10 @@ def bulk_enroll_students(current_user, classroom_id):
 
 
 @classrooms_bp.route("/", methods=["POST"])
-@require_role("admin")
+@require_role("admin", "teacher")
 def create_classroom(current_user):
     """
-    Create a new classroom (admin uniquement)
+    Create a classroom. Admins choose the instructor; teachers own the classroom.
     Expected JSON body:
         - name (required), academic_year (required), instructor_id (required)
         - description, major (optional)
@@ -229,13 +229,17 @@ def create_classroom(current_user):
         if not data.get("academic_year"):
             return jsonify({"success": False, "error": "Academic year is required"}), 400
 
-        if not data.get("instructor_id"):
+        role = current_user.get("role")
+        instructor_id = (
+            current_user.get("id") if role == "teacher" else data.get("instructor_id")
+        )
+        if not instructor_id:
             return jsonify({"success": False, "error": "Instructor ID is required"}), 400
 
         classroom = ClassroomService.create_classroom(
             name=data["name"],
             academic_year=data["academic_year"],
-            instructor_id=data["instructor_id"],
+            instructor_id=instructor_id,
             description=data.get("description"),
             major=data.get("major"),
         )

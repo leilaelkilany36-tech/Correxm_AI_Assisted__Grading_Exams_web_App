@@ -97,6 +97,7 @@ export default function ExamDetailsPage() {
         <Button
           variant="ghost"
           size="sm"
+          nativeButton={false}
           render={<Link href={`/dashboard/classrooms/${classroomId}`} />}
         >
           <ArrowLeft className="h-4 w-4" />
@@ -122,6 +123,7 @@ export default function ExamDetailsPage() {
           <Button
             variant="outline"
             size="icon"
+            nativeButton={false}
             render={<Link href={`/dashboard/classrooms/${classroomId}`} />}
           >
             <ArrowLeft className="h-4 w-4" />
@@ -151,6 +153,7 @@ export default function ExamDetailsPage() {
           </Button>
           <Button
             className="gap-2"
+            nativeButton={false}
             render={
               <Link
                 href={`/dashboard/classrooms/${classroomId}/exams/${examId}/submissions`}
@@ -195,6 +198,7 @@ export default function ExamDetailsPage() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
+                      nativeButton={false}
                       render={
                         <a
                           href={exam.pdfUrl}

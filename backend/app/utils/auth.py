@@ -11,8 +11,11 @@ from jwt.exceptions import InvalidTokenError
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 import base64
+import logging
 from typing import Dict, Optional, Any
 import time
+
+logger = logging.getLogger(__name__)
 
 BETTER_AUTH_URL = os.getenv("BETTER_AUTH_URL", "http://localhost:3000")
 BETTER_AUTH_INTERNAL_URL = os.getenv("BETTER_AUTH_INTERNAL_URL", BETTER_AUTH_URL)
@@ -34,23 +37,16 @@ def get_jwks() -> Dict[str, Any]:
         return _jwks_cache
 
     try:
-        print(f"[AUTH DEBUG] Fetching JWKS from: {JWKS_URL}")
         response = requests.get(JWKS_URL, timeout=5)
         response.raise_for_status()
         _jwks_cache = response.json()
         _jwks_cached_at = time.time()
-        print(
-            f"[AUTH DEBUG] JWKS fetched successfully. Keys: {len(_jwks_cache.get('keys', []))}"
-        )
         return _jwks_cache
     except requests.RequestException as e:
-        print(f"[AUTH DEBUG] Error fetching JWKS from {JWKS_URL}: {e}")
-        print(
-            f"[AUTH DEBUG] Make sure the frontend (Better Auth) is running on {BETTER_AUTH_URL}"
-        )
+        logger.warning("Could not fetch Better Auth JWKS from %s", JWKS_URL)
         raise Exception(
             f"Failed to fetch JWKS from Better Auth at {JWKS_URL}. Is the frontend running?"
-        )
+        ) from e
 
 
 def get_public_key(token: str):
@@ -62,9 +58,6 @@ def get_public_key(token: str):
         # Get unverified header to find the kid
         headers = jwt.get_unverified_header(token)
         kid = headers.get("kid")
-        alg = headers.get("alg")
-
-        print(f"[AUTH DEBUG] Token algorithm: {alg}, kid: {kid}")
 
         if not kid:
             raise ValueError("Token missing 'kid' in header")
@@ -74,8 +67,6 @@ def get_public_key(token: str):
         # Find the matching key
         for key in jwks.get("keys", []):
             if key.get("kid") == kid:
-                print(f"[AUTH DEBUG] Found matching key for kid: {kid}")
-
                 # Handle EdDSA (Ed25519) keys
                 if key.get("kty") == "OKP" and key.get("crv") == "Ed25519":
                     # Decode the x coordinate (public key)
@@ -96,14 +87,12 @@ def get_public_key(token: str):
                         encoding=serialization.Encoding.PEM,
                         format=serialization.PublicFormat.SubjectPublicKeyInfo,
                     )
-                    print(f"[AUTH DEBUG] EdDSA public key created successfully")
                     return pem
                 else:
                     # For other key types, return the JWK dict
                     return key
 
         # Key not found, clear cache and retry
-        print(f"[AUTH DEBUG] Key not found for kid {kid}, clearing cache and retrying")
         global _jwks_cache
         _jwks_cache = None
         jwks = get_jwks()
@@ -127,11 +116,7 @@ def get_public_key(token: str):
         raise ValueError(f"Public key not found for kid: {kid}")
 
     except Exception as e:
-        print(f"[AUTH DEBUG] Error getting public key: {e}")
-        import traceback
-
-        traceback.print_exc()
-        raise
+        raise ValueError("Could not retrieve a verification key") from e
 
 
 def verify_jwt_token(token: str) -> Dict[str, Any]:
@@ -148,11 +133,7 @@ def verify_jwt_token(token: str) -> Dict[str, Any]:
         Exception: If token is invalid or verification fails
     """
     try:
-        print(f"[AUTH DEBUG] Starting token verification...")
-        print(f"[AUTH DEBUG] JWKS_URL: {JWKS_URL}")
-
         public_key = get_public_key(token)
-        print(f"[AUTH DEBUG] Public key retrieved successfully")
 
         # Decode and verify the token
         payload = jwt.decode(
@@ -164,17 +145,11 @@ def verify_jwt_token(token: str) -> Dict[str, Any]:
             options={"verify_signature": True, "verify_exp": True},
         )
 
-        print(f"[AUTH DEBUG] Token decoded successfully")
         return payload
 
     except InvalidTokenError as e:
-        print(f"[AUTH DEBUG] JWT verification failed: {e}")
         raise Exception(f"Invalid token: {str(e)}")
     except Exception as e:
-        print(f"[AUTH DEBUG] Token verification error: {e}")
-        import traceback
-
-        traceback.print_exc()
         raise
 
 
@@ -189,27 +164,21 @@ def get_current_user() -> Optional[Dict[str, Any]]:
    
 
     if not auth_header:
-        print("[AUTH DEBUG] No Authorization header found")
         return None
 
     # Extract token from "Bearer <token>" format
     parts = auth_header.split()
 
     if len(parts) != 2 or parts[0].lower() != "bearer":
-        print(f"[AUTH DEBUG] Invalid Authorization format. Parts count: {len(parts)}")
         return None
 
     token = parts[1]
 
     try:
         payload = verify_jwt_token(token)
-        print(f"[AUTH DEBUG] Token verified successfully. User: {payload.get('email')}")
         return payload
-    except Exception as e:
-        print(f"[AUTH DEBUG] Failed to verify token: {e}")
-        import traceback
-
-        traceback.print_exc()
+    except Exception:
+        logger.warning("Bearer token verification failed")
         return None
 
 

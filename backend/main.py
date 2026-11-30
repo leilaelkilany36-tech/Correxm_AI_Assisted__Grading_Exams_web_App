@@ -6,7 +6,7 @@ from app.config.celery_config import init_celery
 app = create_app(config_name=os.getenv('FLASK_ENV', 'development'))
 
 # Initialize Celery with Flask app context
-init_celery(app)
+celery = init_celery(app)
 
 
 @app.route('/')
@@ -39,10 +39,10 @@ def health():
 if __name__ == '__main__':
     # Run the application
     port = int(os.getenv('PORT', 5000))
-    debug = os.getenv('FLASK_ENV', 'development') == 'development'
+    host = os.getenv('HOST', '127.0.0.1')
     
     app.run(
-        host='127.0.0.1',
+        host=host,
         port=port,
         debug=os.getenv('FLASK_DEBUG') == '1'
     )

@@ -35,6 +35,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api-client";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
+import type { AxiosError } from "axios";
 
 const formSchema = z.object({
   name: z
@@ -99,7 +100,7 @@ export function UserCreationDialog({
       console.log("Created user:", data);
       toast.success("User created successfully!");
     },
-    onError(error: any) {
+    onError(error: AxiosError<{ error?: string }>) {
       const errorMessage =
         error.response?.data?.error || "Failed to create user";
       toast.error(errorMessage);

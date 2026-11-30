@@ -1,5 +1,6 @@
 import { auth } from "./auth";
 import { prisma } from "./db";
+import { Major } from "@prisma-client/enums";
 
 export async function seed() {
   const users = [
@@ -122,7 +123,7 @@ export async function seed() {
       await prisma.classroom.create({
         data: {
           ...classroom,
-          major: classroom.major as any,
+          major: classroom.major as Major,
           instructorId: randomTeacher.id,
         },
       });

@@ -2,7 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -36,6 +36,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "sonner";
 
 export default function SubmissionDetailPage() {
   const params = useParams();
@@ -44,8 +45,8 @@ export default function SubmissionDetailPage() {
   const queryClient = useQueryClient();
   const { data: session } = authClient.useSession();
   const canManageGrades = session?.user?.role === "teacher" || session?.user?.role === "admin";
-  const [editedTranscript, setEditedTranscript] = useState("");
-  const [gradeDrafts, setGradeDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
+  const [editedTranscript, setEditedTranscript] = useState<string | null>(null);
+  const [gradeDraftOverrides, setGradeDraftOverrides] = useState<Record<string, { score: string; feedback: string }>>({});
 
   const {
     data: submissionResponse,
@@ -69,13 +70,31 @@ export default function SubmissionDetailPage() {
   });
 
   const submission = submissionResponse?.data;
+  const transcriptValue = editedTranscript ?? submission?.submissionTranscript ?? "";
+  const initialGradeDrafts = useMemo(() => {
+    const drafts: Record<string, { score: string; feedback: string }> = {};
+    for (const section of submission?.sections ?? []) {
+      for (const question of section.questions ?? []) {
+        const leaves = question.subQuestions?.length ? question.subQuestions : [question];
+        for (const leaf of leaves) {
+          drafts[leaf.id] = {
+            score: leaf.score === null || leaf.score === undefined ? "" : String(leaf.score),
+            feedback: leaf.feedback || "",
+          };
+        }
+      }
+    }
+    return drafts;
+  }, [submission?.sections]);
+  const gradeDrafts = { ...initialGradeDrafts, ...gradeDraftOverrides };
   const validationMutation = useMutation({
     mutationFn: () => api.submissions.validateTranscription(
       submissionId,
-      editedTranscript,
+      transcriptValue,
     ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["submission", submissionId] });
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["submission", submissionId] });
+      setEditedTranscript(null);
     },
   });
 
@@ -93,38 +112,28 @@ export default function SubmissionDetailPage() {
         if (!Number.isFinite(score)) return [];
         return [{ questionId: question.id, score, feedback: draft.feedback }];
       });
-      return api.submissions.updateGrade(submissionId, grades);
+      const uniqueGrades = Array.from(
+        new Map(grades.map((grade) => [grade.questionId, grade])).values(),
+      );
+      if (uniqueGrades.length === 0) {
+        throw new Error("Enter at least one score before saving.");
+      }
+      return api.submissions.updateGrade(submissionId, uniqueGrades);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["submission", submissionId] }),
+    onSuccess: async () => {
+      toast.success("Reviewed scores saved.");
+      await queryClient.invalidateQueries({ queryKey: ["submission", submissionId] });
+      setGradeDraftOverrides({});
+    },
   });
+  const gradeError = gradeMutation.error as
+    | { response?: { data?: { error?: string; detail?: string } }; message?: string }
+    | null;
 
   const publishMutation = useMutation({
     mutationFn: () => api.submissions.publishGrade(submissionId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["submission", submissionId] }),
   });
-
-  useEffect(() => {
-    if (submission?.status === "TRANSCRIPTION_A_VERIFIER") {
-      setEditedTranscript(submission.submissionTranscript ?? "");
-    }
-  }, [submission?.status, submission?.submissionTranscript]);
-
-  useEffect(() => {
-    if (!submission?.sections) return;
-    const drafts: Record<string, { score: string; feedback: string }> = {};
-    for (const section of submission.sections) {
-      for (const question of section.questions || []) {
-        const leaves = question.subQuestions?.length ? question.subQuestions : [question];
-        for (const leaf of leaves) {
-          drafts[leaf.id] = {
-            score: leaf.score === null || leaf.score === undefined ? "" : String(leaf.score),
-            feedback: leaf.feedback || "",
-          };
-        }
-      }
-    }
-    setGradeDrafts(drafts);
-  }, [submission?.updatedAt]);
 
   if (isLoading) {
     return (
@@ -212,7 +221,7 @@ export default function SubmissionDetailPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" className="gap-2" render={<a href={submission.fileUrl} target="_blank" rel="noopener noreferrer" download />}>
+          <Button variant="outline" className="gap-2" nativeButton={false} render={<a href={submission.fileUrl} target="_blank" rel="noopener noreferrer" download />}>
             <FileText className="h-4 w-4" />
             Download PDF
           </Button>
@@ -250,7 +259,7 @@ export default function SubmissionDetailPage() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <Textarea
-                  value={editedTranscript}
+                  value={transcriptValue}
                   onChange={(event) => setEditedTranscript(event.target.value)}
                   className="min-h-64"
                 />
@@ -263,7 +272,7 @@ export default function SubmissionDetailPage() {
                   onClick={() => validationMutation.mutate()}
                   disabled={
                     validationMutation.isPending ||
-                    editedTranscript.trim().length === 0
+                    transcriptValue.trim().length === 0
                   }
                 >
                   {validationMutation.isPending
@@ -282,7 +291,7 @@ export default function SubmissionDetailPage() {
               </AlertDescription>
             </Alert>
           )}
-          {gradeMutation.isError && <Alert variant="destructive"><AlertTitle>Could not save the grade</AlertTitle><AlertDescription>Check that every score is within its question limit and try again.</AlertDescription></Alert>}
+          {gradeMutation.isError && <Alert variant="destructive"><AlertTitle>Could not save the grade</AlertTitle><AlertDescription>{gradeError?.response?.data?.error || gradeError?.response?.data?.detail || gradeError?.message || "Check the backend logs for details and try again."}</AlertDescription></Alert>}
           {publishMutation.isError && <Alert variant="destructive"><AlertTitle>Could not publish the grade</AlertTitle><AlertDescription>Resolve the remaining review items before publishing.</AlertDescription></Alert>}
           <Tabs defaultValue="answers" className="w-full">
             <TabsList className="grid w-full grid-cols-3">
@@ -410,7 +419,7 @@ export default function SubmissionDetailPage() {
                                   aria-label={`Score for question ${question.questionNumber}`}
                                   type="number" min={0} max={question.maxPoints} step="0.01"
                                   value={gradeDrafts[question.id]?.score ?? ""}
-                                  onChange={(event) => setGradeDrafts((current) => ({ ...current, [question.id]: { score: event.target.value, feedback: current[question.id]?.feedback || "" } }))}
+                                  onChange={(event) => setGradeDraftOverrides((current) => ({ ...current, [question.id]: { score: event.target.value, feedback: current[question.id]?.feedback || initialGradeDrafts[question.id]?.feedback || "" } }))}
                                   className="mt-1 w-full rounded-md border bg-background px-3 py-2"
                                 />
                               </label>
@@ -418,7 +427,7 @@ export default function SubmissionDetailPage() {
                                 Teacher feedback
                                 <Textarea
                                   value={gradeDrafts[question.id]?.feedback ?? ""}
-                                  onChange={(event) => setGradeDrafts((current) => ({ ...current, [question.id]: { score: current[question.id]?.score || "", feedback: event.target.value } }))}
+                                  onChange={(event) => setGradeDraftOverrides((current) => ({ ...current, [question.id]: { score: current[question.id]?.score || initialGradeDrafts[question.id]?.score || "", feedback: event.target.value } }))}
                                   className="mt-1 min-h-20"
                                 />
                               </label>
@@ -435,10 +444,10 @@ export default function SubmissionDetailPage() {
                               {canManageGrades && subQuestion.maxPoints !== undefined && (
                                 <div className="grid gap-3 sm:grid-cols-[150px_1fr]">
                                   <label className="text-sm font-medium">Score / {subQuestion.maxPoints} pts
-                                    <input aria-label={`Score for question ${subQuestion.questionNumber}`} type="number" min={0} max={subQuestion.maxPoints} step="0.01" value={gradeDrafts[subQuestion.id]?.score ?? ""} onChange={(event) => setGradeDrafts((current) => ({ ...current, [subQuestion.id]: { score: event.target.value, feedback: current[subQuestion.id]?.feedback || "" } }))} className="mt-1 w-full rounded-md border bg-background px-3 py-2" />
+                                    <input aria-label={`Score for question ${subQuestion.questionNumber}`} type="number" min={0} max={subQuestion.maxPoints} step="0.01" value={gradeDrafts[subQuestion.id]?.score ?? ""} onChange={(event) => setGradeDraftOverrides((current) => ({ ...current, [subQuestion.id]: { score: event.target.value, feedback: current[subQuestion.id]?.feedback || initialGradeDrafts[subQuestion.id]?.feedback || "" } }))} className="mt-1 w-full rounded-md border bg-background px-3 py-2" />
                                   </label>
                                   <label className="text-sm font-medium">Teacher feedback
-                                    <Textarea value={gradeDrafts[subQuestion.id]?.feedback ?? ""} onChange={(event) => setGradeDrafts((current) => ({ ...current, [subQuestion.id]: { score: current[subQuestion.id]?.score || "", feedback: event.target.value } }))} className="mt-1 min-h-20" />
+                                    <Textarea value={gradeDrafts[subQuestion.id]?.feedback ?? ""} onChange={(event) => setGradeDraftOverrides((current) => ({ ...current, [subQuestion.id]: { score: current[subQuestion.id]?.score || initialGradeDrafts[subQuestion.id]?.score || "", feedback: event.target.value } }))} className="mt-1 min-h-20" />
                                   </label>
                                 </div>
                               )}
@@ -470,6 +479,7 @@ export default function SubmissionDetailPage() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
+                      nativeButton={false}
                       render={
                         <a
                           href={submission.fileUrl}

@@ -114,7 +114,10 @@ def validate_pdf(file_storage, max_bytes=MAX_PDF_BYTES):
 def internal_error(exc):
     """Journalise l'erreur reelle et renvoie un message generique au client."""
     current_app.logger.exception("Erreur interne : %s", exc)
-    return jsonify({"success": False, "error": "Erreur interne du serveur"}), 500
+    payload = {"success": False, "error": "Erreur interne du serveur"}
+    if current_app.config.get("DEBUG"):
+        payload["detail"] = str(exc)
+    return jsonify(payload), 500
 
 
 

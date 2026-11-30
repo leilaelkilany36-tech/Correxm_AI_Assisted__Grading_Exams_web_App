@@ -81,7 +81,7 @@ export function ExamQuestionEditor({
     setIsEditing(false);
   };
 
-  const hasCorrectAnswers = question.options?.some((opt: any) => opt.isCorrect);
+  const hasCorrectAnswers = question.options?.some((option) => option.isCorrect);
 
   return (
     <div className="border-l-2 border-primary/20 pl-4 space-y-2">
@@ -158,8 +158,8 @@ export function ExamQuestionEditor({
                 )}
               </CardHeader>
               <CardContent className="px-4 pb-4 space-y-2">
-                {(isEditing ? editedOptions : (question.options as any[]))?.map(
-                  (option: any) => (
+                {(isEditing ? editedOptions : question.options)?.map(
+                  (option) => (
                     <div
                       key={option.id}
                       className={`flex items-start gap-3 p-3 rounded-lg border-2 transition-colors ${

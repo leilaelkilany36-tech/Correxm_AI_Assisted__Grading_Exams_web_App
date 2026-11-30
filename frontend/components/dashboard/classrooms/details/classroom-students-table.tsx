@@ -33,6 +33,7 @@ import { Input } from "@/components/ui/input";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api-client";
 import { toast } from "sonner";
+import type { AxiosError } from "axios";
 
 interface Student {
   id: string;
@@ -73,7 +74,7 @@ export function ClassroomStudentsTable({
       });
       toast.success("Student removed from classroom");
     },
-    onError: (error: any) => {
+    onError: (error: AxiosError<{ error?: string }>) => {
       toast.error(error.response?.data?.error || "Failed to remove student");
     },
   });

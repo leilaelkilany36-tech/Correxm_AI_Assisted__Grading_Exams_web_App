@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: gradeflow
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -46,7 +46,7 @@ services:
       SERVICE_URL_BACKEND: http://localhost:5000
       BETTER_AUTH_URL: http://localhost:3000
       BETTER_AUTH_INTERNAL_URL: http://host.docker.internal:3000
-      CORS_ORIGINS: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://192.168.56.1:3000
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

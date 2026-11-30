@@ -24,16 +24,14 @@ l'authentification, le backend (Flask) gère les examens, les copies et les tâc
 ## 2. Base de données et Redis
 
 ```bash
-docker run -d --name pg -e POSTGRES_PASSWORD=pass -e POSTGRES_DB=exam -p 5433:5432 postgres
-docker run -d --name redis -p 6379:6379 redis
-docker ps
+docker compose up -d db redis
+docker compose ps
 ```
 
-`docker ps` doit afficher `pg` et `redis` avec le statut **Up**.
-Le port 5433 évite un conflit avec un PostgreSQL déjà installé sur 5432
-(voir « Problèmes fréquents »).
+`docker compose ps` doit afficher PostgreSQL et Redis avec le statut **Up**.
+Le port 5433 évite un conflit avec un PostgreSQL déjà installé sur 5432.
 
-Après un redémarrage de la machine : lancer Docker Desktop, puis `docker start pg redis`.
+Après un redémarrage de la machine : lancer Docker Desktop, puis `docker compose start db redis`.
 
 ## 3. Configuration (fichiers `.env`)
 
@@ -47,12 +45,12 @@ cp frontend/.env.example frontend/.env
 Valeurs à utiliser en local :
 
 ```
-DATABASE_URL="postgresql://postgres:pass@localhost:5433/exam"
+DATABASE_URL="postgresql://postgres:postgres@localhost:5433/gradeflow"
 REDIS_URL="redis://127.0.0.1:6379"
 SERVICE_URL_BACKEND="http://localhost:5000"
 BETTER_AUTH_URL="http://localhost:3000"
 NEXT_PUBLIC_API_URL="http://localhost:5000"
-CORS_ORIGINS="http://localhost:3000"
+CORS_ORIGINS="http://localhost:3000,http://127.0.0.1:3000,http://192.168.56.1:3000"
 ```
 
 Générez deux secrets aléatoires (un pour `SECRET_KEY`, un pour `BETTER_AUTH_SECRET`) :
@@ -64,7 +62,7 @@ py -c "import secrets; print(secrets.token_urlsafe(32))"
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-`BETTER_AUTH_SECRET` doit être **identique** dans le backend et dans le frontend.
+`SECRET_KEY` protège le backend Flask et `BETTER_AUTH_SECRET` protège Better Auth dans le frontend. Générez deux valeurs aléatoires différentes, puis renseignez chacune dans le fichier `.env` correspondant. Ne partagez pas `BETTER_AUTH_SECRET` avec le backend : celui-ci vérifie les jetons avec le JWKS exposé par Better Auth.
 
 ## 4. Frontend
 
@@ -102,7 +100,7 @@ uv run celery -A celery_worker.celery worker --loglevel=info --pool=solo
 
 ## 6. Ordre de démarrage au quotidien
 
-1. Docker Desktop, puis `docker start pg redis`
+1. Docker Desktop, puis `docker compose start db redis`
 2. Frontend : `bun run dev`
 3. Backend : `uv run flask --app main run --port 5000`
 4. Worker : commande Celery ci-dessus
@@ -117,7 +115,7 @@ uv run celery -A celery_worker.celery worker --loglevel=info --pool=solo
 | `pip` ou `uv` non reconnu (Windows) | Python non ajouté au PATH | `py -m pip install uv`, puis `py -m uv …` |
 | La page reste en chargement (squelettes gris) | Le backend n'est pas lancé | Démarrer le backend (section 5) |
 | Un examen reste à 0 question | Le worker Celery ne tourne pas, ou le moteur IA n'est pas configuré | Lancer le worker et consulter ses journaux |
-| Après un redémarrage, plus de base | Les conteneurs sont arrêtés | `docker start pg redis` |
+| Après un redémarrage, plus de base | Les conteneurs sont arrêtés | `docker compose start db redis` |
 
 ## 8. Pages en cours de développement
 

@@ -63,6 +63,7 @@ export function ClassroomOverviewTab({
             <Button
               variant="ghost"
               size="sm"
+              nativeButton={false}
               render={
                 <Link
                   href={`/dashboard/classrooms/${classroomId}?tab=students`}
@@ -127,6 +128,7 @@ export function ClassroomOverviewTab({
             <Button
               variant="ghost"
               size="sm"
+              nativeButton={false}
               render={
                 <Link href={`/dashboard/classrooms/${classroomId}?tab=exams`} />
               }

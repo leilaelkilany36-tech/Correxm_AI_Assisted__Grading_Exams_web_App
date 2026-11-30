@@ -56,6 +56,12 @@ class PermanentSubmissionProcessingError(RuntimeError):
     """Raised when a submission cannot be processed without configuration changes."""
 
 
+def needs_transcription_validation(submission):
+    """Return whether this task must run OCR before grading the submission."""
+    transcript = submission.submission_transcript
+    return not isinstance(transcript, str) or not transcript.strip()
+
+
 def _mark_submission_failed(submission_id):
     db.session.rollback()
     submission = Submission.query.get(submission_id)
@@ -137,7 +143,10 @@ def grade_written_answer_with_ai(
                 "Consigne cachée détectée dans la réponse; revue manuelle requise",
                 True,
             )
-        engine = GradingEngine(llm_client=GroqLlmClient())
+        engine = GradingEngine(
+            llm_client=GroqLlmClient(),
+            parallelism=int(os.getenv("LLM_GRADING_CONCURRENCY", "3")),
+        )
         score, feedback, needs_review = engine.grade_written_answer(
             question_text=question_text,
             student_answer=student_answer,
@@ -309,23 +318,27 @@ def process_submission_ocr(self, submission_id):
         logger.error(f"Submission {submission_id} not found")
         return
 
-    if submission.status in (GradingStatus.GRADED, GradingStatus.PUBLISHED):
+    if submission.status in (
+        GradingStatus.TRANSCRIPTION_A_VERIFIER,
+        GradingStatus.NEEDS_MANUAL_REVIEW,
+        GradingStatus.GRADED,
+        GradingStatus.PUBLISHED,
+        GradingStatus.FAILED,
+    ):
         logger.info(
-            "Skipping already completed submission %s with status %s",
+            "Skipping submission %s with status %s",
             submission_id,
             submission.status.value,
         )
         return
 
-    needs_transcription_validation = (
-        submission.status != GradingStatus.TRANSCRIPTION_A_VERIFIER
-    )
+    needs_ocr = needs_transcription_validation(submission)
     ocr_similarity = submission.confidence if submission.confidence is not None else 1.0
 
     try:
         for section in list(submission.sections):
             db.session.delete(section)
-        if needs_transcription_validation:
+        if needs_ocr:
             submission.submission_transcript = None
         submission.confidence = None
         submission.total_score = None
@@ -361,7 +374,7 @@ def process_submission_ocr(self, submission_id):
             )
             qcm_detection = None
 
-        if needs_transcription_validation:
+        if needs_ocr:
             logger.info("Starting remote OCR for submission %s", submission_id)
             masked_pdf_bytes = mask_pdf_header(pdf_bytes)
             with tempfile.TemporaryDirectory(prefix="pipeline-ocr-") as temp_dir:

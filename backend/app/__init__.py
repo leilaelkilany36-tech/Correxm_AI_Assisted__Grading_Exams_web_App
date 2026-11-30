@@ -6,6 +6,7 @@ from app.routes import register_blueprints
 from app.utils.auth import get_current_user
 from app.extensions import limiter, rate_limit_exceeded
 from flask import Flask, send_from_directory, request, jsonify, g
+from werkzeug.exceptions import HTTPException
 
 
 def create_app(config_name="development"):
@@ -78,5 +79,18 @@ def create_app(config_name="development"):
             jsonify({"success": False, "error": "Fichier trop volumineux (max 10 Mo)"}),
             413,
         )
+
+    @app.errorhandler(Exception)
+    def unhandled_api_error(error):
+        if isinstance(error, HTTPException) and error.code != 500:
+            return error
+        if request.path.startswith("/api/"):
+            original_error = getattr(error, "original_exception", None) or error
+            app.logger.exception("Unhandled API error: %s", original_error)
+            payload = {"success": False, "error": "Erreur interne du serveur"}
+            if app.config.get("DEBUG"):
+                payload["detail"] = str(original_error)
+            return jsonify(payload), 500
+        raise error
 
     return app

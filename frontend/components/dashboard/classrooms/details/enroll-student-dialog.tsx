@@ -82,7 +82,6 @@ export function EnrollStudentDialog({ classroomId }: EnrollStudentDialogProps) {
     resolver: zodResolver(existingStudentSchema),
     defaultValues: {
       studentId: "",
-      examNumber: "" as any,
     },
   });
 
@@ -91,12 +90,12 @@ export function EnrollStudentDialog({ classroomId }: EnrollStudentDialogProps) {
     defaultValues: {
       name: "",
       email: "",
-      examNumber: "" as any,
     },
   });
 
   const { mutateAsync: enrollStudent, isPending } = useMutation({
-    mutationFn: (data: any) => api.classrooms.enrollStudent(classroomId, data),
+    mutationFn: (data: Parameters<typeof api.classrooms.enrollStudent>[1]) =>
+      api.classrooms.enrollStudent(classroomId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["classroom-students", classroomId],
@@ -221,7 +220,7 @@ export function EnrollStudentDialog({ classroomId }: EnrollStudentDialogProps) {
                           type="number"
                           placeholder="e.g., 37"
                           {...field}
-                          value={field.value ?? ""}
+                          value={String(field.value ?? "")}
                         />
                         {fieldState.invalid && (
                           <FieldError errors={[fieldState.error]} />
@@ -286,7 +285,7 @@ export function EnrollStudentDialog({ classroomId }: EnrollStudentDialogProps) {
                         <FieldLabel>Exam Number</FieldLabel>
                         <Input
                           {...field}
-                          value={field.value ?? ""}
+                          value={String(field.value ?? "")}
                           type="number"
                           placeholder="e.g., 37"
                         />

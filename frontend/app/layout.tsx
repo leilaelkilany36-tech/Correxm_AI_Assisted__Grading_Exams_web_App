@@ -22,6 +22,9 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Grade Flow",
   description: "AI-Powered Exam Grading System",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 export default function RootLayout({

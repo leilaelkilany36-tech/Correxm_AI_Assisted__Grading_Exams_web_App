@@ -24,6 +24,7 @@ import api from "@/lib/api-client";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import type { AxiosError } from "axios";
 
 export function UserImportDialog() {
   const [open, setOpen] = useState(false);
@@ -57,7 +58,7 @@ export function UserImportDialog() {
         }
       }
     },
-    onError(error: any) {
+    onError(error: AxiosError<{ error?: string }>) {
       toast.error(error.response?.data?.error || "Failed to import users");
     },
   });

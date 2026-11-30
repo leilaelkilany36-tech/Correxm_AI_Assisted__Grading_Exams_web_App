@@ -4,6 +4,7 @@ import base64
 import logging
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -225,18 +226,21 @@ def read_document_twice(
     scanned_page_engine: OcrEngine,
     header_ratio: float = 0.0,
 ) -> tuple[OcrResult, OcrResult]:
-    """Read a document twice with the same OCR engine for confidence scoring."""
-    first = read_document(
-        path,
-        scanned_page_engine=scanned_page_engine,
-        header_ratio=header_ratio,
-    )
-    second = read_document(
-        path,
-        scanned_page_engine=scanned_page_engine,
-        header_ratio=header_ratio,
-    )
-    return first, second
+    """Read a document twice concurrently for confidence scoring."""
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(
+            read_document,
+            path,
+            scanned_page_engine=scanned_page_engine,
+            header_ratio=header_ratio,
+        )
+        second = executor.submit(
+            read_document,
+            path,
+            scanned_page_engine=scanned_page_engine,
+            header_ratio=header_ratio,
+        )
+        return first.result(), second.result()
 
 
 def _read_scanned_page(

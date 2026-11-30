@@ -180,6 +180,7 @@ export function ClassroomExamsGrid({
                     variant="outline"
                     size="sm"
                     className="flex-1"
+                    nativeButton={false}
                     render={
                       <Link
                         href={`/dashboard/classrooms/${classroomId}/exams/${exam.id}`}
