@@ -18,41 +18,6 @@ export async function seed() {
       role: "teacher",
       image: "https://api.dicebear.com/9.x/thumbs/svg?seed=Prof Test",
     },
-    {
-      name: "Elhoucine OUASSAM",
-      email: "elhoucine.ouassam@example.com",
-      password: "password123",
-      role: "teacher",
-      image: "https://api.dicebear.com/9.x/thumbs/svg?seed=Elhoucine OUASSAM",
-    },
-    {
-      name: "Hind Ait Mait",
-      email: "hind.aitmait@example.com",
-      password: "password123",
-      role: "teacher",
-      image: "https://api.dicebear.com/9.x/thumbs/svg?seed=Hind Ait Mait",
-    },
-    {
-      name: "Oussama Smimite",
-      email: "oussama.smimite@example.com",
-      password: "password123",
-      role: "teacher",
-      image: "https://api.dicebear.com/9.x/thumbs/svg?seed=Oussama Smimite",
-    },
-    {
-      name: "BASMA SAAD",
-      email: "basma.saad@example.com",
-      password: "password123",
-      role: "teacher",
-      image: "https://api.dicebear.com/9.x/thumbs/svg?seed=BASMA SAAD",
-    },
-    {
-      name: "Zahra EL MAJOUTI",
-      email: "zahra.elmajouti@example.com",
-      password: "password123",
-      role: "teacher",
-      image: "https://api.dicebear.com/9.x/thumbs/svg?seed=Zahra EL MAJOUTI",
-    },
   ];
 
   console.log("Seeding users...");
