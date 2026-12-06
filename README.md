@@ -1,123 +1,190 @@
-# Correxm (ex-GradeFlow) — Guide d'installation
+# Correxm — Guide d’installation
 
-Application web de correction assistée par IA : le frontend (Next.js) gère l'interface et
-l'authentification, le backend (Flask) gère les examens, les copies et les tâches IA (Celery).
+Correxm est une application web de correction d’examens assistée par IA. Le frontend Next.js gère l’interface et l’authentification. Le backend Flask traite les examens et les copies, tandis que Celery exécute les tâches de traitement en arrière-plan.
 
-| Service | Technologie | Port |
-|---|---|---|
-| Frontend | Next.js 16 + Prisma | 3000 |
-| Backend | Flask + SQLAlchemy | 5000 |
-| Base de données | PostgreSQL (Docker) | 5433 |
-| File de tâches | Redis (Docker) | 6379 |
+| Service | Technologie | Port local |
+|---|---|---:|
+| Frontend | Next.js 16, Prisma | 3000 |
+| Backend | Flask, SQLAlchemy | 5000 |
+| Base de données | PostgreSQL avec Docker | 5433 |
+| File de tâches | Redis avec Docker | 6379 |
 | Worker | Celery | — |
 
 ## 1. Prérequis
 
-- Python 3.12 ou plus, Node.js (LTS), Git
-- [Bun](https://bun.sh) (gestionnaire du frontend : il respecte `bun.lock`)
-- [uv](https://docs.astral.sh/uv/) (gestionnaire du backend : `pip install uv`)
-- Docker Desktop (Windows) ou Docker Engine (Linux)
+- Python 3.12 ou plus récent
+- Node.js LTS
+- Git
+- [Bun](https://bun.sh), utilisé par le frontend
+- [uv](https://docs.astral.sh/uv/), utilisé par le backend
+- Docker Desktop sous Windows, ou Docker Engine sous Linux
 
-> Windows : si `pip` n'est pas reconnu, utilisez `py -m pip`. Dans ce cas, écrivez `py -m uv`
-> à la place de `uv` dans toutes les commandes ci-dessous.
+Sous Windows, si `pip` n’est pas reconnu, essayez `py -m pip`. Après l’installation de `uv`, ouvrez un nouveau terminal si la commande n’est pas reconnue.
 
-## 2. Base de données et Redis
+## 2. Démarrer PostgreSQL et Redis
+
+À la racine du dépôt :
 
 ```bash
 docker compose up -d db redis
 docker compose ps
 ```
 
-`docker compose ps` doit afficher PostgreSQL et Redis avec le statut **Up**.
-Le port 5433 évite un conflit avec un PostgreSQL déjà installé sur 5432.
+Vérifiez que les services `db` et `redis` sont démarrés. PostgreSQL est accessible sur le port `5433` de votre machine ; le port `5432` est utilisé à l’intérieur du conteneur.
 
-Après un redémarrage de la machine : lancer Docker Desktop, puis `docker compose start db redis`.
-
-## 3. Configuration (fichiers `.env`)
-
-Copiez les exemples, puis remplissez-les. **Ne jamais committer un `.env`.**
+Après un redémarrage de la machine, démarrez Docker Desktop, puis exécutez :
 
 ```bash
-cp backend/.env.example  backend/.env
+docker compose start db redis
+```
+
+## 3. Configurer les fichiers d’environnement
+
+Copiez les fichiers d’exemple.
+
+PowerShell :
+
+```powershell
+Copy-Item backend/.env.example backend/.env
+Copy-Item frontend/.env.example frontend/.env
+```
+
+Linux ou macOS :
+
+```bash
+cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-Valeurs à utiliser en local :
+Dans `backend/.env`, vérifiez les paramètres locaux :
 
-```
+```dotenv
 DATABASE_URL="postgresql://postgres:postgres@localhost:5433/gradeflow"
 REDIS_URL="redis://127.0.0.1:6379"
 SERVICE_URL_BACKEND="http://localhost:5000"
 BETTER_AUTH_URL="http://localhost:3000"
-NEXT_PUBLIC_API_URL="http://localhost:5000"
 CORS_ORIGINS="http://localhost:3000,http://127.0.0.1:3000,http://192.168.56.1:3000"
+SECRET_KEY="remplacez-par-un-secret-aleatoire"
 ```
 
-Générez deux secrets aléatoires (un pour `SECRET_KEY`, un pour `BETTER_AUTH_SECRET`) :
+Dans `frontend/.env`, vérifiez :
+
+```dotenv
+DATABASE_URL="postgresql://postgres:postgres@localhost:5433/gradeflow"
+NEXT_PUBLIC_API_URL="http://localhost:5000"
+BETTER_AUTH_URL="http://localhost:3000"
+BETTER_AUTH_SECRET="remplacez-par-un-secret-aleatoire-d-au-moins-32-caracteres"
+BETTER_AUTH_TRUSTED_ORIGINS="http://localhost:3000,http://127.0.0.1:3000,http://192.168.56.1:3000"
+```
+
+Générez deux secrets aléatoires différents, l’un pour `SECRET_KEY` et l’autre pour `BETTER_AUTH_SECRET` :
 
 ```bash
-# Windows
-py -c "import secrets; print(secrets.token_urlsafe(32))"
-# Linux / macOS
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-`SECRET_KEY` protège le backend Flask et `BETTER_AUTH_SECRET` protège Better Auth dans le frontend. Générez deux valeurs aléatoires différentes, puis renseignez chacune dans le fichier `.env` correspondant. Ne partagez pas `BETTER_AUTH_SECRET` avec le backend : celui-ci vérifie les jetons avec le JWKS exposé par Better Auth.
+Sous Windows, vous pouvez aussi utiliser :
 
-## 4. Frontend
+```powershell
+py -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Le traitement LLM et l’OCR distant nécessitent une clé API dans `backend/.env`. Exemple avec Groq :
+
+```dotenv
+LLM_BASE_URL="https://api.groq.com/openai/v1"
+LLM_API_KEY="votre-cle-api"
+LLM_MODEL="modele-texte-compatible"
+
+OCR_BASE_URL="https://api.groq.com/openai/v1"
+OCR_API_KEY=""
+OCR_MODEL="modele-vision-compatible"
+```
+
+`OCR_API_KEY` peut rester vide si l’OCR utilise la même clé que le LLM. Choisissez un modèle OCR compatible avec les images et vérifiez que les modèles sont toujours disponibles chez votre fournisseur. 
+
+## 4. Installer et démarrer le frontend
+
+Dans un terminal :
 
 ```bash
 cd frontend
-bun install --frozen-lockfile   # versions exactes de bun.lock
-bun run db:push                 # crée les tables dans PostgreSQL
-bun run db:seed                 # crée les comptes et les classes de démonstration
-bun run dev                     # http://localhost:3000
+bun install --frozen-lockfile
+bun run db:push
+bun run db:seed
+bun run dev
 ```
 
-Sans Bun, le script de données peut être lancé avec `npx tsx lib/seed.ts`.
-Les comptes de démonstration sont définis dans `frontend/lib/seed.ts`.
+L’application sera disponible sur [http://localhost:3000](http://localhost:3000).
 
-## 5. Backend
+Le script `bun run db:seed` crée des comptes et des données de démonstration. Ils sont réservés au développement local ; consultez `frontend/lib/seed.ts` pour les identifiants et ne réutilisez pas ces mots de passe dans un environnement partagé ou public.
+
+## 5. Installer et démarrer le backend
 
 Dans un deuxième terminal :
 
 ```bash
 cd backend
-uv sync
-uv run flask --app main run --port 5000
+uv sync --frozen
+uv run flask --app main run --host 0.0.0.0 --port 5000
 ```
 
-Vérification : http://localhost:5000/health doit répondre `"database": "connected"`.
+Vérifiez l’API sur [http://localhost:5000/health](http://localhost:5000/health). La réponse doit indiquer `"database": "connected"`.
 
-Dans un troisième terminal, le worker des tâches IA :
+## 6. Démarrer le worker Celery
+
+Dans un troisième terminal :
 
 ```bash
 cd backend
 uv run celery -A celery_worker.celery worker --loglevel=info --pool=solo
 ```
 
-(`--pool=solo` est nécessaire sous Windows.)
+Le mode `--pool=solo` est nécessaire sous Windows. Gardez ce terminal ouvert pour que les tâches de traitement des copies soient exécutées.
 
-## 6. Ordre de démarrage au quotidien
+## 7. Ordre de démarrage quotidien
 
-1. Docker Desktop, puis `docker compose start db redis`
-2. Frontend : `bun run dev`
-3. Backend : `uv run flask --app main run --port 5000`
-4. Worker : commande Celery ci-dessus
+1. Démarrez Docker Desktop.
+2. À la racine du dépôt, lancez `docker compose start db redis`.
+3. Démarrez le backend (section 5).
+4. Démarrez le worker Celery (section 6).
+5. Démarrez le frontend (section 4).
 
-## 7. Problèmes fréquents
+## 8. Vérifier le projet
 
-| Symptôme | Cause | Solution |
+Tests backend :
+
+```bash
+cd backend
+uv run pytest -q
+```
+
+Vérifications frontend :
+
+```bash
+cd frontend
+bun run typecheck
+bun run lint
+bun run build
+```
+
+Le benchmark OCR fourni utilise des cas synthétiques et ne mesure pas les sorties de modèles réels. Pour le lancer :
+
+```bash
+cd backend
+uv run python -m app.pipeline.benchmark
+```
+
+## 9. Problèmes fréquents
+
+| Symptôme | Cause possible | Solution |
 |---|---|---|
-| `Error: P1000 Authentication failed` | Un autre PostgreSQL occupe le port 5432 (`netstat -ano \| findstr :5432` montre deux processus) | Utiliser le port 5433 (section 2) et le mettre dans les deux `.env` |
-| `/health` renvoie 404 | Flask lancé sans `--app main` | `uv run flask --app main run --port 5000` |
-| `SCHEMA_MISMATCH … jwks.alg / jwks.crv` au seed | Dépendances installées sans respecter `bun.lock` (Better Auth plus récent) | `bun install --frozen-lockfile`, ou ajouter les champs `alg` et `crv` au modèle `Jwks`, puis `bun run db:push` et `bun run db:generate` |
-| `pip` ou `uv` non reconnu (Windows) | Python non ajouté au PATH | `py -m pip install uv`, puis `py -m uv …` |
-| La page reste en chargement (squelettes gris) | Le backend n'est pas lancé | Démarrer le backend (section 5) |
-| Un examen reste à 0 question | Le worker Celery ne tourne pas, ou le moteur IA n'est pas configuré | Lancer le worker et consulter ses journaux |
-| Après un redémarrage, plus de base | Les conteneurs sont arrêtés | `docker compose start db redis` |
-
-## 8. Pages en cours de développement
-
-Les entrées Exams, Review Queue, Grades et Settings du menu menaient à des pages inexistantes
-(erreur 404) ; elles sont retirées du menu tant que les pages ne sont pas livrées.
+| `P1000 Authentication failed` | URL de connexion ou port PostgreSQL incorrect | Vérifiez `DATABASE_URL` dans les deux fichiers `.env` et utilisez le port `5433`. |
+| `/health` indique `"database": "unavailable"` | PostgreSQL est arrêté ou l’URL de base est incorrecte | Vérifiez `docker compose ps`, puis le port et les identifiants dans `backend/.env`. |
+| `uv` n’est pas reconnu | `uv` n’est pas installé ou n’est pas dans le PATH | Installez `uv`, ouvrez un nouveau terminal et vérifiez la commande `uv --version`. |
+| Le frontend ne reçoit pas de réponse de l’API | Backend arrêté ou URL incorrecte | Démarrez Flask et vérifiez `NEXT_PUBLIC_API_URL` dans `frontend/.env`. |
+| Erreur Better Auth indiquant une origine invalide | L’origine du navigateur n’est pas autorisée | Ajoutez cette origine dans `BETTER_AUTH_TRUSTED_ORIGINS` et `CORS_ORIGINS`, puis redémarrez les services. |
+| Une copie reste en traitement | Worker Celery arrêté ou Redis indisponible | Vérifiez le terminal du worker et l’état du service Redis. |
+| Erreur d’API ou de modèle pendant le traitement | Clé invalide, modèle indisponible ou modèle OCR sans vision | Vérifiez `LLM_API_KEY`, `LLM_MODEL`, `OCR_MODEL` et leur disponibilité chez le fournisseur. |
+| Erreur Prisma pendant `db:push` | Dépendances frontend absentes ou configuration DB incorrecte | Depuis `frontend`, lancez `bun install --frozen-lockfile`, vérifiez `.env`, puis `bun run db:push`. |
+| La base est arrêtée après un redémarrage | Conteneurs Docker arrêtés | Démarrez Docker Desktop, puis lancez `docker compose start db redis`. |
