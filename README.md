@@ -1,6 +1,6 @@
-# Correxm — Guide d’installation
+# Grade Flow — Guide d’installation
 
-Correxm est une application web de correction d’examens assistée par IA. Le frontend Next.js gère l’interface et l’authentification. Le backend Flask traite les examens et les copies, tandis que Celery exécute les tâches de traitement en arrière-plan.
+Grade Flow est une application web de correction d’examens assistée par IA. Le frontend Next.js gère l’interface et l’authentification. Le backend Flask traite les examens et les copies, tandis que Celery exécute les tâches de traitement en arrière-plan.
 
 | Service | Technologie | Port local |
 |---|---|---:|
